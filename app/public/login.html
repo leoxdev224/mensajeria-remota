@@ -17,7 +17,7 @@
       <form id="login-form" novalidate>
         <label>Usuario<input id="username" name="username" autocomplete="username" required minlength="3" autofocus></label>
         <label>Contraseña<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-        <label>Código MFA <span class="subtle">si está configurado</span><input id="totpCode" name="totpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8"></label>
+        <label>Código MFA o recuperación <span class="subtle">si está configurado</span><input id="totpCode" name="totpCode" autocomplete="one-time-code" pattern="[0-9A-Za-z\- ]{6,16}" maxlength="16"></label>
         <p class="form-error" id="login-error" role="alert" hidden></p>
         <button class="button primary full" type="submit">Ingresar</button>
       </form>

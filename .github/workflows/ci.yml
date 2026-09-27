@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      POSTGRES_DB: remote_panel
+      POSTGRES_USER: remote_panel
+      POSTGRES_PASSWORD: ci-postgres-password-long-enough
+      JWT_SECRET: ci-session-signing-key-that-is-long-enough-1234
+      DATA_ENCRYPTION_KEY: Y2ktMzItYnl0ZS1kYXRhLWVuY3J5cHRpb24ta2V5ISE=
+      DESKTOP_CONTROL_TOKEN: ci-desktop-control-token-that-is-long-enough
+      SEED_ADMIN_USERNAME: admin
+      SEED_ADMIN_PASSWORD: ci-admin-password-long-enough
+      SEED_OPERATOR_USERNAME: operator
+      SEED_OPERATOR_PASSWORD: ci-operator-password-long-enough
+      CADDY_SITE_ADDRESS: :8080
+      COOKIE_SECURE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --prefix app
+      - run: npm --prefix app test
+      - run: npm --prefix app audit --omit=dev
+      - run: docker compose config --quiet
+      - run: docker compose build

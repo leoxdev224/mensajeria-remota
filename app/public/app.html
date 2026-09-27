@@ -24,6 +24,9 @@
           <button id="library-nav" class="service-button" type="button" data-drawer="library" aria-label="Abrir biblioteca" title="Biblioteca de imágenes">
             <span class="tool-glyph" aria-hidden="true">▧</span><span>Archivos</span>
           </button>
+          <button id="security-nav" class="service-button" type="button" data-drawer="security" aria-label="Abrir seguridad" title="Seguridad y sesiones">
+            <span class="tool-glyph" aria-hidden="true">◇</span><span>Seguridad</span>
+          </button>
           <button id="admin-nav" class="service-button" type="button" data-drawer="admin" aria-label="Abrir administración" title="Administración" hidden>
             <span class="tool-glyph" aria-hidden="true">⚙</span><span>Admin</span>
           </button>
@@ -59,9 +62,11 @@
 
         <section id="library-view" class="drawer-view">
           <div class="drawer-section-heading"><div><h3>Imágenes compartidas</h3><p>Disponibles dentro del navegador remoto.</p></div><button id="refresh-images" class="icon-button" title="Actualizar lista" aria-label="Actualizar lista">↻</button></div>
+          <div class="library-search"><input id="image-search" type="search" placeholder="Buscar por nombre o etiqueta"><span id="library-usage"></span></div>
           <form id="upload-form" class="upload-form">
             <label class="file-picker"><input id="image-file" name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required><span>Elegir imagen</span></label>
             <button class="button primary" type="submit">Subir</button>
+            <input class="tag-input" name="tags" placeholder="Etiquetas separadas por coma">
           </form>
           <p id="upload-result" class="small-message" role="status"></p>
           <div id="image-list" class="image-list" aria-live="polite"></div>
@@ -74,16 +79,47 @@
             <input name="username" placeholder="Usuario" minlength="3" required>
             <input name="password" type="password" placeholder="Contraseña (12+ caracteres)" minlength="12" required>
             <select name="role"><option value="operator">Operador</option><option value="admin">Admin</option></select>
-            <input name="totpSecret" placeholder="Secreto TOTP opcional">
             <button class="button" type="submit">Crear usuario</button>
           </form>
           <div id="user-list" class="user-list"></div>
           <details class="audit"><summary>Registros de acceso y administración</summary><div id="audit-list" class="audit-list"></div></details>
         </section>
+
+        <section id="security-view" class="drawer-view" hidden>
+          <div class="drawer-section-heading"><div><h3>Autenticación</h3><p>Protegé tu cuenta con una aplicación TOTP.</p></div><button id="refresh-security" class="icon-button" title="Actualizar seguridad" aria-label="Actualizar seguridad">↻</button></div>
+          <div class="security-card">
+            <strong id="mfa-status">Comprobando MFA…</strong>
+            <p id="mfa-description" class="muted"></p>
+            <button id="start-mfa" class="button primary" type="button">Activar MFA</button>
+            <form id="disable-mfa-form" class="stacked-form" hidden>
+              <input name="password" type="password" autocomplete="current-password" placeholder="Contraseña actual" required>
+              <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código de 6 dígitos" pattern="[0-9 ]{6,8}" required>
+              <button class="button danger" type="submit">Desactivar MFA</button>
+            </form>
+          </div>
+          <div id="mfa-enrollment" class="security-card enrollment-card" hidden>
+            <h3>Escaneá el código QR</h3>
+            <img id="mfa-qr" class="mfa-qr" alt="Código QR para configurar MFA">
+            <p class="muted">Si no podés escanearlo, ingresá esta clave manualmente:</p>
+            <code id="mfa-secret" class="secret-code"></code>
+            <form id="confirm-mfa-form" class="stacked-form">
+              <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código generado" pattern="[0-9 ]{6,8}" required>
+              <button class="button primary" type="submit">Confirmar activación</button>
+            </form>
+          </div>
+          <div id="recovery-codes" class="security-card" hidden>
+            <h3>Códigos de recuperación</h3>
+            <p class="muted">Guardalos ahora en un lugar seguro. Cada código funciona una sola vez.</p>
+            <pre id="recovery-code-list" class="recovery-code-list"></pre>
+            <button id="copy-recovery-codes" class="button" type="button">Copiar códigos</button>
+          </div>
+          <div class="drawer-section-heading session-heading"><div><h3>Sesiones activas</h3><p>Revocá accesos de otros dispositivos.</p></div><button id="revoke-other-sessions" class="button small" type="button">Cerrar las demás</button></div>
+          <div id="session-list" class="session-list"></div>
+        </section>
       </aside>
     </div>
 
-    <template id="image-template"><article class="image-row"><a class="image-preview" target="_blank"><img alt=""></a><div class="image-info"><strong></strong><span class="image-meta"></span><code></code></div><div class="image-actions"><button class="button copy-path">Copiar ruta</button><button class="button danger delete-image" hidden>Eliminar</button></div></article></template>
+    <template id="image-template"><article class="image-row"><a class="image-preview" target="_blank"><img alt=""></a><div class="image-info"><strong></strong><span class="image-meta"></span><span class="image-tags"></span><code></code></div><div class="image-actions"><button class="button copy-path">Copiar ruta</button><button class="button edit-tags" hidden>Etiquetas</button><button class="button danger delete-image" hidden>Eliminar</button></div></article></template>
     <script type="module" src="/assets/app.js"></script>
   </body>
 </html>

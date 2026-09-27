@@ -24,10 +24,14 @@ export const config = Object.freeze({
     password: required('DB_PASSWORD', 12)
   },
   jwtSecret: required('JWT_SECRET', 32),
+  dataEncryptionKey: required('DATA_ENCRYPTION_KEY', 32),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionTtlHours: number('SESSION_TTL_HOURS', 8, 1, 24),
   controlTtlSeconds: number('CONTROL_TTL_SECONDS', 45, 15, 300),
   maxUploadMb: number('MAX_UPLOAD_MB', 10, 1, 50),
+  mediaQuotaMb: number('MEDIA_QUOTA_MB', 1024, 10, 100000),
+  maxMediaFiles: number('MAX_MEDIA_FILES', 2000, 10, 100000),
+  auditRetentionDays: number('AUDIT_RETENTION_DAYS', 180, 30, 3650),
   seed: {
     adminUsername: required('SEED_ADMIN_USERNAME', 3),
     adminPassword: required('SEED_ADMIN_PASSWORD', 12),

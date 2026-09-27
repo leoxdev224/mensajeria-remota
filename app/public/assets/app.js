@@ -1,4 +1,4 @@
-const state = { user: null, control: null, images: [], activeApp: 'whatsapp', drawer: null };
+const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], recoveryCodes: [], activeApp: 'whatsapp', drawer: null };
 const $ = (selector) => document.querySelector(selector);
 
 async function api(path, options = {}) {
@@ -63,8 +63,10 @@ function openDrawer(name) {
   drawer.hidden = !state.drawer;
   $('#library-view').hidden = state.drawer !== 'library';
   $('#admin-view').hidden = state.drawer !== 'admin';
-  $('#drawer-title').textContent = state.drawer === 'admin' ? 'Administración' : 'Biblioteca';
+  $('#security-view').hidden = state.drawer !== 'security';
+  $('#drawer-title').textContent = ({ admin: 'Administración', security: 'Seguridad', library: 'Biblioteca' })[state.drawer] || 'Herramientas';
   document.querySelectorAll('[data-drawer]').forEach((button) => button.classList.toggle('active', button.dataset.drawer === state.drawer));
+  if (state.drawer === 'security') refreshSecurity().catch((error) => alert(error.message));
 }
 
 function renderControl() {
@@ -108,15 +110,18 @@ function renderImages() {
     const img = element.querySelector('img');
     const name = element.querySelector('strong');
     const meta = element.querySelector('.image-meta');
+    const tags = element.querySelector('.image-tags');
     const pathLabel = element.querySelector('code');
     const copy = element.querySelector('.copy-path');
     const deleteButton = element.querySelector('.delete-image');
+    const editTags = element.querySelector('.edit-tags');
     const remotePath = `/shared/images/${image.stored_name}`;
     preview.href = `/api/images/${image.id}/content`;
     img.src = preview.href;
     img.alt = image.original_name;
     name.textContent = image.original_name;
     meta.textContent = `${formatBytes(Number(image.bytes))} · ${image.uploaded_by} · ${formatDate(image.created_at)}`;
+    tags.textContent = image.tags?.length ? image.tags.map((tag) => `#${tag}`).join(' ') : 'Sin etiquetas';
     pathLabel.textContent = remotePath;
     copy.addEventListener('click', async () => {
       await navigator.clipboard.writeText(remotePath).catch(() => {});
@@ -124,6 +129,12 @@ function renderImages() {
       setTimeout(() => { copy.textContent = 'Copiar ruta'; }, 1500);
     });
     if (state.user.role === 'admin') {
+      editTags.hidden = false;
+      editTags.addEventListener('click', async () => {
+        const value = prompt('Etiquetas separadas por coma:', image.tags?.join(', ') || '');
+        if (value === null) return;
+        try { await api(`/api/images/${image.id}`, { method: 'PATCH', body: JSON.stringify({ tags: value.split(',') }) }); await refreshImages(); } catch (error) { alert(error.message); }
+      });
       deleteButton.hidden = false;
       deleteButton.addEventListener('click', async () => {
         if (!confirm(`¿Eliminar ${image.original_name}?`)) return;
@@ -135,7 +146,13 @@ function renderImages() {
 }
 
 async function refreshImages() {
-  state.images = (await api('/api/images')).images;
+  const query = $('#image-search')?.value.trim();
+  const result = await api(`/api/images${query ? `?q=${encodeURIComponent(query)}` : ''}`);
+  state.images = result.images;
+  state.imageUsage = result.usage;
+  if ($('#library-usage') && state.imageUsage) {
+    $('#library-usage').textContent = `${state.imageUsage.count}/${state.imageUsage.maxFiles} archivos · ${formatBytes(state.imageUsage.bytes)} de ${formatBytes(state.imageUsage.maxBytes)}`;
+  }
   renderImages();
 }
 
@@ -178,6 +195,17 @@ function renderUsers(users) {
         try { await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ password }) }); alert('Contraseña actualizada.'); } catch (error) { alert(error.message); }
       });
       actions.append(role, toggle, reset);
+      if (user.hasTotp) {
+        const resetMfa = document.createElement('button');
+        resetMfa.className = 'button small danger';
+        resetMfa.textContent = 'MFA';
+        resetMfa.title = 'Restablecer MFA y cerrar sus sesiones';
+        resetMfa.addEventListener('click', async () => {
+          if (!confirm(`¿Restablecer MFA para ${user.username}? Se cerrarán sus sesiones activas.`)) return;
+          try { await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ resetMfa: true }) }); await refreshAdmin(); } catch (error) { alert(error.message); }
+        });
+        actions.append(resetMfa);
+      }
       row.append(actions);
     }
     list.append(row);
@@ -200,6 +228,49 @@ async function refreshAdmin() {
   renderUsers(users.users); renderAudit(audit.events);
 }
 
+function renderSessions() {
+  const list = $('#session-list');
+  list.innerHTML = '';
+  for (const session of state.sessions) {
+    const row = document.createElement('div');
+    row.className = 'session-row';
+    const details = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = session.current ? 'Esta sesión' : 'Otra sesión';
+    const meta = document.createElement('span');
+    meta.textContent = `${formatDate(session.last_seen_at)} · ${session.user_agent || 'Navegador no identificado'}`;
+    details.append(title, meta);
+    row.append(details);
+    if (!session.current) {
+      const revoke = document.createElement('button');
+      revoke.className = 'button small danger';
+      revoke.textContent = 'Revocar';
+      revoke.addEventListener('click', async () => {
+        try { await api(`/api/sessions/${session.id}`, { method: 'DELETE' }); await refreshSecurity(); } catch (error) { alert(error.message); }
+      });
+      row.append(revoke);
+    }
+    list.append(row);
+  }
+}
+
+function renderSecurity() {
+  $('#mfa-status').textContent = state.user.hasTotp ? 'MFA activado' : 'MFA desactivado';
+  $('#mfa-description').textContent = state.user.hasTotp
+    ? 'Tu cuenta exige un código TOTP o un código de recuperación al ingresar.'
+    : 'Activá MFA para proteger tu contraseña con un segundo factor.';
+  $('#start-mfa').hidden = state.user.hasTotp;
+  $('#disable-mfa-form').hidden = !state.user.hasTotp;
+  renderSessions();
+}
+
+async function refreshSecurity() {
+  const [me, sessions] = await Promise.all([api('/api/me'), api('/api/sessions')]);
+  state.user = me.user;
+  state.sessions = sessions.sessions;
+  renderSecurity();
+}
+
 $('#request-control').addEventListener('click', async () => {
   try { state.control = await api('/api/control/request', { method: 'POST' }); renderControl(); } catch (error) { alert(error.message); await refreshControl(); }
 });
@@ -212,7 +283,57 @@ $('#takeover-control').addEventListener('click', async () => {
   state.control = await api('/api/control/takeover', { method: 'POST' }); renderControl();
 });
 $('#refresh-images').addEventListener('click', () => refreshImages().catch((error) => alert(error.message)));
+let imageSearchTimer;
+$('#image-search').addEventListener('input', () => {
+  clearTimeout(imageSearchTimer);
+  imageSearchTimer = setTimeout(() => refreshImages().catch((error) => alert(error.message)), 250);
+});
 $('#refresh-admin').addEventListener('click', () => refreshAdmin().catch((error) => alert(error.message)));
+$('#refresh-security').addEventListener('click', () => refreshSecurity().catch((error) => alert(error.message)));
+$('#start-mfa').addEventListener('click', async () => {
+  try {
+    const enrollment = await api('/api/mfa/enroll/start', { method: 'POST' });
+    $('#mfa-qr').src = enrollment.qrDataUrl;
+    $('#mfa-secret').textContent = enrollment.secret;
+    $('#mfa-enrollment').hidden = false;
+    $('#recovery-codes').hidden = true;
+  } catch (error) { alert(error.message); }
+});
+$('#confirm-mfa-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const code = new FormData(event.currentTarget).get('code');
+  try {
+    const result = await api('/api/mfa/enroll/confirm', { method: 'POST', body: JSON.stringify({ code }) });
+    state.recoveryCodes = result.recoveryCodes;
+    state.user.hasTotp = true;
+    $('#mfa-enrollment').hidden = true;
+    $('#recovery-code-list').textContent = state.recoveryCodes.join('\n');
+    $('#recovery-codes').hidden = false;
+    event.currentTarget.reset();
+    await refreshSecurity();
+  } catch (error) { alert(error.message); }
+});
+$('#copy-recovery-codes').addEventListener('click', async () => {
+  await navigator.clipboard.writeText(state.recoveryCodes.join('\n')).catch(() => {});
+  $('#copy-recovery-codes').textContent = 'Copiados';
+});
+$('#disable-mfa-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!confirm('¿Desactivar MFA para tu cuenta?')) return;
+  const body = Object.fromEntries(new FormData(event.currentTarget));
+  try {
+    await api('/api/mfa/disable', { method: 'POST', body: JSON.stringify(body) });
+    state.user.hasTotp = false;
+    state.recoveryCodes = [];
+    $('#recovery-codes').hidden = true;
+    event.currentTarget.reset();
+    await refreshSecurity();
+  } catch (error) { alert(error.message); }
+});
+$('#revoke-other-sessions').addEventListener('click', async () => {
+  if (!confirm('¿Cerrar todas las demás sesiones de tu cuenta?')) return;
+  try { await api('/api/sessions/revoke-others', { method: 'POST' }); await refreshSecurity(); } catch (error) { alert(error.message); }
+});
 $('#upload-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const result = $('#upload-result');

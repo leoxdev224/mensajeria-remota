@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
+import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { initializeDatabase, pool, closeDatabase } from './db.js';
@@ -22,6 +23,7 @@ import {
 } from './auth.js';
 import { audit } from './audit.js';
 import { verifyTotp } from './totp.js';
+import { decryptSecret, encryptSecret, generateRecoveryCodes, generateTotpSecret, hashRecoveryCode } from './security.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -50,7 +52,7 @@ function asyncRoute(handler) {
 }
 
 function safeUser(user) {
-  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, hasTotp: Boolean(user.totp_secret) };
+  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, hasTotp: Boolean(user.totp_secret_enc) };
 }
 
 function validateUsername(value) {
@@ -71,6 +73,13 @@ function isAllowedImage(buffer, mimeType) {
 }
 
 const extensionFor = (mimeType) => ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }[mimeType]);
+function normalizeTags(value) {
+  const source = Array.isArray(value) ? value : String(value || '').split(',');
+  const tags = [...new Set(source.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean))];
+  if (tags.length > 10 || tags.some((tag) => !/^[a-z0-9_-]{1,24}$/.test(tag))) return null;
+  return tags;
+}
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: async (_request, _file, done) => {
@@ -129,6 +138,28 @@ function cookieOptions() {
   return { httpOnly: true, secure: config.cookieSecure, sameSite: 'strict', path: '/' };
 }
 
+async function verifySecondFactor(user, code, { consumeRecovery = true } = {}) {
+  if (!user.totp_secret_enc) return { ok: true, recoveryUsed: false };
+  const normalized = String(code || '').trim();
+  try {
+    if (/^\d{6}$/.test(normalized) && verifyTotp(normalized, decryptSecret(user.totp_secret_enc))) {
+      return { ok: true, recoveryUsed: false };
+    }
+  } catch {
+    return { ok: false, recoveryUsed: false };
+  }
+  if (!consumeRecovery) return { ok: false, recoveryUsed: false };
+  const recoveryHash = hashRecoveryCode(normalized);
+  const consumed = await pool.query(
+    `UPDATE users
+     SET recovery_code_hashes = array_remove(recovery_code_hashes, $2), updated_at = NOW()
+     WHERE id = $1 AND $2 = ANY(recovery_code_hashes)
+     RETURNING id`,
+    [user.id, recoveryHash]
+  );
+  return { ok: Boolean(consumed.rowCount), recoveryUsed: Boolean(consumed.rowCount) };
+}
+
 app.get('/health', asyncRoute(async (_request, response) => {
   await pool.query('SELECT 1');
   response.json({ ok: true });
@@ -153,8 +184,8 @@ app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) =
   const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
   const user = result.rows[0];
   const passwordOk = user && user.enabled && await bcrypt.compare(String(password || ''), user.password_hash);
-  const totpOk = passwordOk && (!user.totp_secret || verifyTotp(totpCode, user.totp_secret));
-  if (!totpOk) {
+  const secondFactor = passwordOk ? await verifySecondFactor(user, totpCode) : { ok: false, recoveryUsed: false };
+  if (!secondFactor.ok) {
     const failures = (attempt?.failures || 0) + 1;
     loginAttempts.set(attemptKey, { failures, until: failures >= 5 ? Date.now() + 15 * 60_000 : 0 });
     await audit(request, 'login_failed', { target: typeof username === 'string' ? username.slice(0, 64) : null });
@@ -171,6 +202,7 @@ app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) =
   setSessionCookie(response, createSessionToken(user, sessionId));
   request.user = user;
   await audit(request, 'login_succeeded');
+  if (secondFactor.recoveryUsed) await audit(request, 'mfa_recovery_code_used');
   response.json({ user: safeUser(user) });
 }));
 
@@ -183,6 +215,106 @@ app.post('/api/logout', requireAuth(), requireSameOrigin, asyncRoute(async (requ
 
 app.get('/api/me', requireAuth(), asyncRoute(async (request, response) => {
   response.json({ user: safeUser(request.user), control: await controlState(request.user.id) });
+}));
+
+app.get('/api/sessions', requireAuth(), asyncRoute(async (request, response) => {
+  const result = await pool.query(
+    `SELECT id, created_at, last_seen_at, expires_at, user_agent
+     FROM sessions
+     WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+     ORDER BY last_seen_at DESC`,
+    [request.user.id]
+  );
+  response.json({
+    sessions: result.rows.map((session) => ({
+      ...session,
+      current: session.id === request.user.sessionId,
+      user_agent: String(session.user_agent || '').slice(0, 180)
+    }))
+  });
+}));
+
+app.delete('/api/sessions/:id', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  if (request.params.id === request.user.sessionId) return response.status(400).json({ error: 'Usá Cerrar sesión para finalizar la sesión actual.' });
+  const result = await pool.query(
+    'UPDATE sessions SET revoked_at = NOW() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id',
+    [request.params.id, request.user.id]
+  );
+  if (!result.rowCount) return response.status(404).json({ error: 'Sesión no encontrada.' });
+  await audit(request, 'session_revoked', { target: request.params.id });
+  response.status(204).end();
+}));
+
+app.post('/api/sessions/revoke-others', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const result = await pool.query(
+    'UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > NOW()',
+    [request.user.id, request.user.sessionId]
+  );
+  await audit(request, 'other_sessions_revoked', { details: { count: result.rowCount } });
+  response.json({ revoked: result.rowCount });
+}));
+
+app.post('/api/mfa/enroll/start', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const secret = generateTotpSecret();
+  const issuer = 'Mensajeria remota';
+  const label = `${issuer}:${request.user.username}`;
+  const otpauthUri = `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+  await pool.query(
+    `UPDATE users
+     SET pending_totp_secret_enc = $1, pending_totp_expires_at = NOW() + INTERVAL '10 minutes', updated_at = NOW()
+     WHERE id = $2`,
+    [encryptSecret(secret), request.user.id]
+  );
+  const qrDataUrl = await QRCode.toDataURL(otpauthUri, { errorCorrectionLevel: 'M', margin: 2, width: 240 });
+  await audit(request, 'mfa_enrollment_started');
+  response.json({ secret, otpauthUri, qrDataUrl, expiresInSeconds: 600 });
+}));
+
+app.post('/api/mfa/enroll/confirm', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const result = await pool.query(
+    `SELECT pending_totp_secret_enc, pending_totp_expires_at
+     FROM users WHERE id = $1`,
+    [request.user.id]
+  );
+  const pending = result.rows[0];
+  if (!pending?.pending_totp_secret_enc || !pending.pending_totp_expires_at || new Date(pending.pending_totp_expires_at) <= new Date()) {
+    return response.status(400).json({ error: 'El enrolamiento venció. Generá un QR nuevo.' });
+  }
+  const secret = decryptSecret(pending.pending_totp_secret_enc);
+  if (!verifyTotp(request.body?.code, secret)) return response.status(400).json({ error: 'El código no es válido.' });
+  const recoveryCodes = generateRecoveryCodes();
+  const recoveryHashes = recoveryCodes.map(hashRecoveryCode);
+  await pool.query(
+    `UPDATE users
+     SET totp_secret_enc = pending_totp_secret_enc,
+         pending_totp_secret_enc = NULL,
+         pending_totp_expires_at = NULL,
+         recovery_code_hashes = $2,
+         updated_at = NOW()
+     WHERE id = $1`,
+    [request.user.id, recoveryHashes]
+  );
+  await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL', [request.user.id, request.user.sessionId]);
+  await audit(request, 'mfa_enabled');
+  response.json({ recoveryCodes });
+}));
+
+app.post('/api/mfa/disable', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const result = await pool.query('SELECT id, password_hash, totp_secret_enc FROM users WHERE id = $1', [request.user.id]);
+  const user = result.rows[0];
+  const passwordOk = user && await bcrypt.compare(String(request.body?.password || ''), user.password_hash);
+  const factor = passwordOk ? await verifySecondFactor(user, request.body?.code, { consumeRecovery: false }) : { ok: false };
+  if (!passwordOk || !factor.ok || !user.totp_secret_enc) return response.status(400).json({ error: 'Contraseña o código MFA incorrecto.' });
+  await pool.query(
+    `UPDATE users
+     SET totp_secret_enc = NULL, pending_totp_secret_enc = NULL, pending_totp_expires_at = NULL,
+         recovery_code_hashes = '{}', updated_at = NOW()
+     WHERE id = $1`,
+    [request.user.id]
+  );
+  await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL', [request.user.id, request.user.sessionId]);
+  await audit(request, 'mfa_disabled');
+  response.status(204).end();
 }));
 
 app.get('/api/control', requireAuth(), asyncRoute(async (request, response) => {
@@ -260,12 +392,27 @@ app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncR
   }
 }));
 
-app.get('/api/images', requireAuth(), asyncRoute(async (_request, response) => {
-  const result = await pool.query(
-    `SELECT m.id, m.original_name, m.stored_name, m.mime_type, m.bytes, m.created_at, u.username AS uploaded_by
-     FROM media_files m JOIN users u ON u.id = m.uploaded_by ORDER BY m.created_at DESC LIMIT 200`
-  );
-  response.json({ images: result.rows });
+app.get('/api/images', requireAuth(), asyncRoute(async (request, response) => {
+  const search = String(request.query.q || '').trim().slice(0, 80);
+  const [result, usageResult] = await Promise.all([
+    pool.query(
+      `SELECT m.id, m.original_name, m.stored_name, m.mime_type, m.bytes, m.tags, m.created_at, u.username AS uploaded_by
+       FROM media_files m JOIN users u ON u.id = m.uploaded_by
+       WHERE $1 = '' OR m.original_name ILIKE '%' || $1 || '%' OR array_to_string(m.tags, ',') ILIKE '%' || $1 || '%'
+       ORDER BY m.created_at DESC LIMIT 500`,
+      [search]
+    ),
+    pool.query('SELECT count(*)::int AS count, COALESCE(sum(bytes), 0)::bigint AS bytes FROM media_files')
+  ]);
+  response.json({
+    images: result.rows,
+    usage: {
+      count: usageResult.rows[0].count,
+      bytes: Number(usageResult.rows[0].bytes),
+      maxFiles: config.maxMediaFiles,
+      maxBytes: config.mediaQuotaMb * 1024 * 1024
+    }
+  });
 }));
 
 app.post('/api/images', requireAuth(), requireSameOrigin, (request, response, next) => {
@@ -276,6 +423,11 @@ app.post('/api/images', requireAuth(), requireSameOrigin, (request, response, ne
 }, asyncRoute(async (request, response) => {
   if (!request.file) return response.status(400).json({ error: 'Seleccioná una imagen PNG, JPG, GIF o WebP.' });
   const uploadPath = path.join(mediaDirectory, request.file.filename);
+  const tags = normalizeTags(request.body?.tags);
+  if (!tags) {
+    await fs.unlink(uploadPath).catch(() => {});
+    return response.status(400).json({ error: 'Usá hasta 10 etiquetas con letras, números, guion o guion bajo.' });
+  }
   const fileBytes = await fs.readFile(uploadPath);
   if (!isAllowedImage(fileBytes, request.file.mimetype)) {
     await fs.unlink(uploadPath).catch(() => {});
@@ -283,18 +435,32 @@ app.post('/api/images', requireAuth(), requireSameOrigin, (request, response, ne
   }
   const id = crypto.randomUUID();
   const originalName = path.basename(request.file.originalname).slice(0, 255);
+  const usage = await pool.query('SELECT count(*)::int AS count, COALESCE(sum(bytes), 0)::bigint AS bytes FROM media_files');
+  if (usage.rows[0].count >= config.maxMediaFiles || Number(usage.rows[0].bytes) + request.file.size > config.mediaQuotaMb * 1024 * 1024) {
+    await fs.unlink(uploadPath).catch(() => {});
+    return response.status(409).json({ error: 'La biblioteca alcanzó su límite de almacenamiento.' });
+  }
   try {
     await pool.query(
-      `INSERT INTO media_files (id, original_name, stored_name, mime_type, bytes, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, originalName, request.file.filename, request.file.mimetype, request.file.size, request.user.id]
+      `INSERT INTO media_files (id, original_name, stored_name, mime_type, bytes, tags, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, originalName, request.file.filename, request.file.mimetype, request.file.size, tags, request.user.id]
     );
   } catch (error) {
     await fs.unlink(uploadPath).catch(() => {});
     throw error;
   }
   await audit(request, 'image_uploaded', { target: id, details: { originalName } });
-  response.status(201).json({ id, originalName, storedName: request.file.filename, remotePath: `/shared/images/${request.file.filename}` });
+  response.status(201).json({ id, originalName, storedName: request.file.filename, tags, remotePath: `/shared/images/${request.file.filename}` });
+}));
+
+app.patch('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
+  const tags = normalizeTags(request.body?.tags);
+  if (!tags) return response.status(400).json({ error: 'Etiquetas no válidas.' });
+  const result = await pool.query('UPDATE media_files SET tags = $1 WHERE id = $2 RETURNING id', [tags, request.params.id]);
+  if (!result.rowCount) return response.status(404).json({ error: 'Imagen no encontrada.' });
+  await audit(request, 'image_tags_updated', { target: request.params.id, details: { tags } });
+  response.status(204).end();
 }));
 
 app.get('/api/images/:id/content', requireAuth(), asyncRoute(async (request, response) => {
@@ -314,36 +480,36 @@ app.delete('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOr
 }));
 
 app.get('/api/admin/users', requireAuth(), requireRole('admin'), asyncRoute(async (_request, response) => {
-  const result = await pool.query('SELECT id, username, role, enabled, totp_secret, created_at, updated_at FROM users ORDER BY username');
+  const result = await pool.query('SELECT id, username, role, enabled, totp_secret_enc, created_at, updated_at FROM users ORDER BY username');
   response.json({ users: result.rows.map(safeUser) });
 }));
 
 app.post('/api/admin/users', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
-  const { username, password, role, totpSecret } = request.body || {};
+  const { username, password, role } = request.body || {};
   if (!validateUsername(username) || !validPassword(password) || !['admin', 'operator'].includes(role)) {
     return response.status(400).json({ error: 'Revisá usuario, contraseña (mínimo 12 caracteres) y rol.' });
   }
-  if (totpSecret && !/^[A-Z2-7 ]{16,128}$/i.test(totpSecret)) return response.status(400).json({ error: 'El secreto TOTP no tiene un formato válido.' });
   const id = crypto.randomUUID();
   const passwordHash = await bcrypt.hash(password, 12);
   try {
     await pool.query(
-      'INSERT INTO users (id, username, password_hash, role, totp_secret) VALUES ($1, $2, $3, $4, $5)',
-      [id, username, passwordHash, role, totpSecret ? totpSecret.replace(/\s/g, '') : null]
+      'INSERT INTO users (id, username, password_hash, role) VALUES ($1, $2, $3, $4)',
+      [id, username, passwordHash, role]
     );
   } catch (error) {
     if (error.code === '23505') return response.status(409).json({ error: 'Ese usuario ya existe.' });
     throw error;
   }
   await audit(request, 'user_created', { target: id, details: { username, role } });
-  response.status(201).json({ id, username, role, enabled: true, hasTotp: Boolean(totpSecret) });
+  response.status(201).json({ id, username, role, enabled: true, hasTotp: false });
 }));
 
 app.patch('/api/admin/users/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
-  const { enabled, password, role } = request.body || {};
+  const { enabled, password, role, resetMfa } = request.body || {};
   if (typeof enabled !== 'undefined' && typeof enabled !== 'boolean') return response.status(400).json({ error: 'Estado no válido.' });
   if (typeof password !== 'undefined' && !validPassword(password)) return response.status(400).json({ error: 'La contraseña debe tener al menos 12 caracteres.' });
   if (typeof role !== 'undefined' && !['admin', 'operator'].includes(role)) return response.status(400).json({ error: 'Rol no válido.' });
+  if (typeof resetMfa !== 'undefined' && typeof resetMfa !== 'boolean') return response.status(400).json({ error: 'Estado MFA no válido.' });
   if (request.params.id === request.user.id && (enabled === false || role === 'operator')) return response.status(400).json({ error: 'No podés desactivar ni degradar tu propia cuenta.' });
   const current = await pool.query('SELECT id, username FROM users WHERE id = $1', [request.params.id]);
   if (!current.rowCount) return response.status(404).json({ error: 'Usuario no encontrado.' });
@@ -352,13 +518,16 @@ app.patch('/api/admin/users/:id', requireAuth(), requireRole('admin'), requireSa
   if (typeof enabled === 'boolean') { values.push(enabled); updates.push(`enabled = $${values.length}`); }
   if (typeof role === 'string') { values.push(role); updates.push(`role = $${values.length}`); }
   if (typeof password === 'string') { values.push(await bcrypt.hash(password, 12)); updates.push(`password_hash = $${values.length}`); }
+  if (resetMfa === true) {
+    updates.push("totp_secret_enc = NULL", "pending_totp_secret_enc = NULL", "pending_totp_expires_at = NULL", "recovery_code_hashes = '{}'");
+  }
   if (!updates.length) return response.status(400).json({ error: 'No hay cambios para aplicar.' });
   values.push(request.params.id);
   await pool.query(`UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`, values);
-  if (enabled === false || typeof password === 'string') {
+  if (enabled === false || typeof password === 'string' || resetMfa === true) {
     await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [request.params.id]);
   }
-  await audit(request, 'user_updated', { target: request.params.id, details: { username: current.rows[0].username, enabled, role, passwordChanged: typeof password === 'string' } });
+  await audit(request, 'user_updated', { target: request.params.id, details: { username: current.rows[0].username, enabled, role, passwordChanged: typeof password === 'string', mfaReset: resetMfa === true } });
   response.status(204).end();
 }));
 
@@ -431,7 +600,15 @@ app.use((error, _request, response, _next) => {
 
 async function start() {
   await initializeDatabase();
+  await runHousekeeping();
+  setInterval(() => runHousekeeping().catch((error) => console.error('Housekeeping failed', error)), 24 * 60 * 60_000).unref();
   server.listen(config.port, '0.0.0.0', () => console.log(`Portal listening on ${config.port}`));
+}
+
+async function runHousekeeping() {
+  await pool.query("DELETE FROM sessions WHERE (expires_at < NOW() OR revoked_at IS NOT NULL) AND created_at < NOW() - INTERVAL '30 days'");
+  await pool.query("UPDATE users SET pending_totp_secret_enc = NULL, pending_totp_expires_at = NULL WHERE pending_totp_expires_at < NOW()");
+  await pool.query("DELETE FROM audit_logs WHERE created_at < NOW() - ($1::text || ' days')::interval", [config.auditRetentionDays]);
 }
 
 async function shutdown(signal) {

@@ -45,7 +45,9 @@ La última fila es una consecuencia inevitable de compartir un navegador real. N
 │   ├── public/             # Login, panel y cliente noVNC integrado
 │   └── src/
 ├── desktop/                # Openbox, Chromium app-mode y controlador interno de ventanas
-├── scripts/backup.sh       # Backups cifrados mediante restic (para VPS)
+├── deploy/systemd/         # Timers de backup y control de salud para la VPS
+├── scripts/                # Secretos locales, backup, restore y control de salud
+├── .github/workflows/ci.yml# Pruebas y build en cada cambio del repositorio
 ├── Caddyfile               # HTTPS/proxy inverso
 ├── docker-compose.yml      # Desarrollo local
 ├── docker-compose.vps.yml  # Puertos 80/443 para VPS
@@ -62,7 +64,13 @@ Requisitos: Docker Desktop con Docker Compose v2 y al menos 6 GB de RAM asignada
    Copy-Item .env.example .env
    ```
 
-2. Editá `.env` y reemplazá, como mínimo, `POSTGRES_PASSWORD`, `JWT_SECRET`, `SEED_ADMIN_PASSWORD` y `SEED_OPERATOR_PASSWORD` con valores fuertes. `JWT_SECRET` debe tener 32 caracteres o más. No guardes ese archivo en Git.
+2. Generá todos los secretos locales faltantes y luego revisá las cuentas bootstrap:
+
+   ```powershell
+   node scripts/ensure-local-secrets.mjs
+   ```
+
+   El script completa `.env` sin mostrar los valores. Mantiene claves independientes para PostgreSQL, firma de sesiones, cifrado de datos y control interno del escritorio. No guardes `.env` en Git.
 
 3. Levantá el conjunto:
 
@@ -99,19 +107,23 @@ La suite de integración requiere el conjunto local activo y usa las cuentas def
 npm --prefix app run test:integration
 ```
 
-La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp/Telegram y permisos de la biblioteca. Crea una imagen PNG mínima, la elimina al terminar, restaura la aplicación que estaba visible, libera el control y cierra sus sesiones. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`; para un admin con MFA también podés definir `TEST_ADMIN_TOTP_SECRET`.
+La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp/Telegram, enrolamiento MFA con QR, códigos de recuperación y permisos/búsqueda/etiquetas de la biblioteca. Crea una imagen PNG mínima y elimina todos sus datos temporales al terminar. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`; para un admin que ya tenga MFA también podés definir `TEST_ADMIN_TOTP_SECRET`.
+
+El workflow de GitHub Actions ejecuta pruebas, `npm audit`, validación de Compose y build de imágenes. Está preparado en el repositorio, pero no publica ni despliega nada.
 
 ## Seguridad implementada en el MVP
 
 - Contraseñas con bcrypt (coste 12), cookies HTTP-only `SameSite=Strict`, JWT firmado con registro de sesión en PostgreSQL y vencimiento configurable (8 h por defecto).
 - Protección de origen en acciones de escritura, cabeceras restrictivas y rate limit básico de inicio de sesión por IP/usuario.
 - Roles verificados del lado del servidor, no solo en la UI.
-- TOTP RFC 6238 opcional para el admin bootstrap mediante `BOOTSTRAP_ADMIN_TOTP_SECRET`; si se configura, el código MFA se exige en el login. El panel de creación admite un secreto TOTP ya aprovisionado para una cuenta nueva. El siguiente incremento recomendable es un flujo de enrolamiento con QR y recuperación.
-- Auditoría de inicios de sesión, accesos al escritorio, tomas/liberaciones de control, cambios de usuarios y cambios de biblioteca. Las IP se almacenan como hash con clave, no en texto plano.
+- MFA TOTP RFC 6238 enrolable desde **Seguridad**, con QR, confirmación y diez códigos de recuperación de un solo uso. Los secretos TOTP se cifran en PostgreSQL mediante AES-256-GCM; los códigos de recuperación se guardan como hashes. El admin puede restablecer MFA de otra cuenta, pero nunca ver su secreto.
+- Panel de sesiones activas con última actividad, revocación individual y cierre de las demás sesiones. Las sesiones revocadas o vencidas se depuran automáticamente.
+- Auditoría de inicios de sesión, accesos al escritorio, tomas/liberaciones de control, cambios de usuarios, MFA y biblioteca. Las IP se almacenan como hash con clave, no en texto plano. `AUDIT_RETENTION_DAYS` controla la retención (180 días por defecto).
+- La biblioteca aplica cuota total y límite de archivos, permite buscar por nombre/etiqueta y admite hasta diez etiquetas normalizadas por imagen.
 - La biblioteca se monta en el escritorio como `:ro`. Chromium puede leer archivos seleccionados, pero no puede alterar el volumen de medios directamente.
 - VNC usa `SecurityTypes None` **únicamente dentro de la red Docker interna**. Nunca expongas el puerto 5901, ni publiques el contenedor `desktop`.
 - El controlador de ventanas escucha en `6081` solo dentro de Docker, exige un token compartido con el portal y permite activar exclusivamente WhatsApp o Telegram. No publiques ese puerto.
-- Chromium se ejecuta con `--no-sandbox` porque su sandbox de namespaces no funciona dentro del contenedor Docker sin concederle capacidades amplias como `SYS_ADMIN`. El contenedor sigue sin privilegios y aislado por Docker, pero antes de producción conviene evaluar un perfil seccomp específico o una imagen de navegador endurecida que permita volver a activar el sandbox interno de Chromium.
+- Chromium se ejecuta con `--no-sandbox` porque la variante setuid/namespaces fue probada y el kernel la bloqueó dentro del contenedor. No se concede `SYS_ADMIN`: el contenedor continúa sin privilegios y aislado por Docker. Antes de producción conviene evaluar una imagen de navegador endurecida o un perfil específicamente diseñado para reactivar el sandbox interno.
 
 ## Despliegue posterior en Ubuntu 24.04
 
@@ -119,9 +131,11 @@ La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada
 2. Cloná el repositorio privado en la VPS, creá un `.env` privado (`chmod 600 .env`) y definí:
 
    ```dotenv
-   DOMAIN=panel.tudominio.com
+   CADDY_SITE_ADDRESS=panel.tudominio.com
    COOKIE_SECURE=true
    JWT_SECRET=<valor aleatorio de 32+ caracteres>
+   DATA_ENCRYPTION_KEY=<32 bytes aleatorios codificados en Base64>
+   DESKTOP_CONTROL_TOKEN=<token aleatorio independiente>
    POSTGRES_PASSWORD=<valor aleatorio largo>
    ```
 
@@ -149,11 +163,34 @@ export RESTIC_PASSWORD_FILE='/root/.config/restic/mensajeria-password'
 sh scripts/backup.sh
 ```
 
-Programá esa orden diariamente mediante systemd timer o el planificador de la VPS y probá una restauración en una máquina aislada antes de depender de ella. Las instantáneas conservan 7 diarias, 4 semanales y 6 mensuales. Protegé también el archivo de contraseña, el acceso al destino de backup y las claves de MFA.
+Durante la copia se detiene brevemente el escritorio para obtener un perfil Chromium coherente y se reinicia incluso si el backup falla. Cada componente conserva 7 copias diarias, 4 semanales y 6 mensuales de manera independiente. El script ejecuta además una verificación parcial del repositorio; `RESTIC_CHECK_SUBSET` permite ajustar la fracción.
+
+En Ubuntu, copiá las unidades incluidas y activá los timers:
+
+```bash
+sudo cp deploy/systemd/shared-messenger-*.service deploy/systemd/shared-messenger-*.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now shared-messenger-backup.timer shared-messenger-health.timer
+systemctl list-timers 'shared-messenger-*'
+```
+
+Guardá `RESTIC_REPOSITORY` y `RESTIC_PASSWORD_FILE` con permisos restrictivos en `/etc/mensajeria-remota/backup.env`. El health timer comprueba los cuatro contenedores y `/health`; conectalo a las alertas del proveedor para recibir fallos de unidades systemd.
+
+### Restauración de emergencia
+
+`scripts/restore.sh` sobrescribe base, perfil y volúmenes; por eso exige la confirmación exacta `RESTORE_CONFIRM=shared-messenger-restore`. Ejecutalo solamente en una VPS nueva o aislada, con el mismo `.env` y el repositorio restic configurado:
+
+```bash
+export RESTORE_CONFIRM=shared-messenger-restore
+sh scripts/restore.sh
+sh scripts/healthcheck.sh
+```
+
+Podés fijar snapshots concretos con `RESTORE_DATABASE_SNAPSHOT`, `RESTORE_CHROMIUM_SNAPSHOT`, `RESTORE_MEDIA_SNAPSHOT` y `RESTORE_CADDY_SNAPSHOT`; si se omiten, usa el último snapshot de cada componente. Practicá y documentá una restauración aislada antes de trabajar con cuentas reales. Protegé también la contraseña de restic, el acceso al destino y `DATA_ENCRYPTION_KEY`: sin esta última no se pueden descifrar los secretos MFA restaurados.
 
 ## Límites del MVP y siguientes pasos recomendados
 
 - El control exclusivo se aplica al flujo de eventos de entrada del escritorio. La persona que posee el control mantiene el alcance completo que dan WhatsApp Web y Telegram Web.
 - El registro de actividad guarda acciones del portal, no el contenido de mensajes ni cada acción realizada dentro de las aplicaciones web.
-- Para producción, añadí enrolamiento MFA con QR, rotación de sesiones por dispositivo, alertas de salud externas, backups monitorizados y una política de actualización de imágenes Docker.
+- Para producción aún faltan alertas externas conectadas a los timers, una restauración ensayada, rotación periódica de dependencias/imágenes y una revisión de endurecimiento específica de Chromium.
 - Antes de operar con cuentas reales, definí quién es titular de cada cuenta y validá que el uso cumpla los términos de WhatsApp/Telegram y la normativa aplicable.

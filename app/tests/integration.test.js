@@ -86,14 +86,14 @@ async function expectStatus(pathname, status, options) {
   return result;
 }
 
-async function login(account, role) {
+async function login(account, role, secondFactor) {
   assert.ok(account.username && account.password, `Missing ${role} test credentials.`);
   const { response, payload } = await expectStatus('/api/login', 200, {
     method: 'POST',
     body: {
       username: account.username,
       password: account.password,
-      totpCode: role === 'admin' ? currentTotp(account.totpSecret) : ''
+      totpCode: secondFactor ?? (role === 'admin' ? currentTotp(account.totpSecret) : '')
     }
   });
   assert.equal(payload.user.role, role);
@@ -110,6 +110,9 @@ test('local MVP integration', async (context) => {
   let operatorCookie;
   let uploadedImageId;
   let initialApp;
+  let operatorUserId;
+  let operatorHadMfa = false;
+  let operatorMfaChanged = false;
 
   await context.test('health endpoint is available', async () => {
     const { payload } = await expectStatus('/health', 200);
@@ -133,9 +136,63 @@ test('local MVP integration', async (context) => {
       const operatorMe = await expectStatus('/api/me', 200, { cookie: operatorCookie });
       assert.equal(adminMe.payload.user.role, 'admin');
       assert.equal(operatorMe.payload.user.role, 'operator');
-      await expectStatus('/api/admin/users', 200, { cookie: adminCookie });
+      const users = await expectStatus('/api/admin/users', 200, { cookie: adminCookie });
+      const operatorUser = users.payload.users.find((user) => user.username === credentials.operator.username);
+      assert.ok(operatorUser);
+      operatorUserId = operatorUser.id;
+      operatorHadMfa = operatorUser.hasTotp;
       await expectStatus('/api/admin/users', 403, { cookie: operatorCookie });
       await expectStatus('/api/admin/audit', 403, { cookie: operatorCookie });
+    });
+
+    await context.test('MFA enrollment, QR and recovery codes work', { skip: operatorHadMfa }, async () => {
+      const enrollment = await expectStatus('/api/mfa/enroll/start', 200, { method: 'POST', cookie: operatorCookie });
+      assert.match(enrollment.payload.qrDataUrl, /^data:image\/png;base64,/);
+      assert.match(enrollment.payload.secret, /^[A-Z2-7]{32}$/);
+
+      const confirmation = await expectStatus('/api/mfa/enroll/confirm', 200, {
+        method: 'POST',
+        cookie: operatorCookie,
+        body: { code: currentTotp(enrollment.payload.secret) }
+      });
+      operatorMfaChanged = true;
+      assert.equal(confirmation.payload.recoveryCodes.length, 10);
+
+      await expectStatus('/api/logout', 204, { method: 'POST', cookie: operatorCookie });
+      operatorCookie = await login(credentials.operator, 'operator', confirmation.payload.recoveryCodes[0]);
+      const me = await expectStatus('/api/me', 200, { cookie: operatorCookie });
+      assert.equal(me.payload.user.hasTotp, true);
+
+      await expectStatus('/api/mfa/disable', 204, {
+        method: 'POST',
+        cookie: operatorCookie,
+        body: { password: credentials.operator.password, code: currentTotp(enrollment.payload.secret) }
+      });
+      operatorMfaChanged = false;
+      const disabled = await expectStatus('/api/me', 200, { cookie: operatorCookie });
+      assert.equal(disabled.payload.user.hasTotp, false);
+    });
+
+    await context.test('active sessions can be inspected and revoked', async () => {
+      const disposableCookie = await login(credentials.operator, 'operator');
+      const disposableSessions = await expectStatus('/api/sessions', 200, { cookie: disposableCookie });
+      const disposableSession = disposableSessions.payload.sessions.find((session) => session.current);
+      assert.ok(disposableSession?.id);
+
+      await expectStatus(`/api/sessions/${disposableSession.id}`, 204, {
+        method: 'DELETE',
+        cookie: operatorCookie
+      });
+      await expectStatus('/api/me', 401, { cookie: disposableCookie });
+
+      const replacementCookie = await login(credentials.operator, 'operator');
+      const revoked = await expectStatus('/api/sessions/revoke-others', 200, {
+        method: 'POST',
+        cookie: replacementCookie
+      });
+      assert.ok(revoked.payload.revoked >= 1);
+      await expectStatus('/api/me', 401, { cookie: operatorCookie });
+      operatorCookie = replacementCookie;
     });
 
     await context.test('only one user controls the browser and admin can take over', async () => {
@@ -156,6 +213,7 @@ test('local MVP integration', async (context) => {
     await context.test('operators upload images but only admins delete them', async () => {
       const form = new FormData();
       form.append('image', new Blob([onePixelPng], { type: 'image/png' }), 'integration-1x1.png');
+      form.append('tags', 'integration, prueba');
       const uploaded = await expectStatus('/api/images', 201, {
         method: 'POST',
         cookie: operatorCookie,
@@ -163,6 +221,17 @@ test('local MVP integration', async (context) => {
       });
       uploadedImageId = uploaded.payload.id;
       assert.match(uploaded.payload.remotePath, /^\/shared\/images\//);
+      assert.deepEqual(uploaded.payload.tags, ['integration', 'prueba']);
+
+      const search = await expectStatus('/api/images?q=integration', 200, { cookie: operatorCookie });
+      assert.ok(search.payload.images.some((image) => image.id === uploadedImageId));
+      assert.ok(search.payload.usage.maxBytes > 0);
+
+      await expectStatus(`/api/images/${uploadedImageId}`, 204, {
+        method: 'PATCH',
+        cookie: adminCookie,
+        body: { tags: ['automatizada'] }
+      });
 
       const content = await expectStatus(`/api/images/${uploadedImageId}/content`, 200, { cookie: operatorCookie });
       assert.equal(content.response.headers.get('content-type'), 'image/png');
@@ -172,6 +241,9 @@ test('local MVP integration', async (context) => {
     });
   } finally {
     if (adminCookie) {
+      if (operatorMfaChanged && operatorUserId) {
+        await request(`/api/admin/users/${operatorUserId}`, { method: 'PATCH', cookie: adminCookie, body: { resetMfa: true } }).catch(() => {});
+      }
       if (uploadedImageId) {
         await request(`/api/images/${uploadedImageId}`, { method: 'DELETE', cookie: adminCookie }).catch(() => {});
       }

@@ -35,9 +35,10 @@ echo "$OPENBOX_PID" > /tmp/openbox.pid
 
 # The entire Chromium user-data directory is a named persistent volume. It is
 # intentionally the single browser identity used by both WhatsApp and Telegram.
-# Chromium's Linux sandbox cannot create its nested namespaces inside this
-# unprivileged Docker container. Keep the container unprivileged rather than
-# granting it SYS_ADMIN; Docker remains the outer isolation boundary.
+# Chromium runs as the unprivileged browser user. Docker Desktop and the target
+# VPS profile deny the nested PID/network namespaces required by Chromium's
+# sandbox; keep Docker as the outer isolation boundary rather than granting the
+# broad SYS_ADMIN capability solely to satisfy that inner sandbox.
 runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
   chromium \
     --user-data-dir=/data/chromium \
