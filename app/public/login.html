@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Acceso | Sesión compartida</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <link rel="stylesheet" href="/assets/styles.css">
+  </head>
+  <body class="login-page">
+    <main class="login-card" aria-labelledby="login-title">
+      <div class="brand-mark" aria-hidden="true">↗</div>
+      <p class="eyebrow">PORTAL PRIVADO</p>
+      <h1 id="login-title">Sesión compartida</h1>
+      <p class="muted">Accedé al navegador remoto con tu cuenta autorizada.</p>
+      <form id="login-form" novalidate>
+        <label>Usuario<input id="username" name="username" autocomplete="username" required minlength="3" autofocus></label>
+        <label>Contraseña<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <label>Código MFA <span class="subtle">si está configurado</span><input id="totpCode" name="totpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8"></label>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button class="button primary full" type="submit">Ingresar</button>
+      </form>
+    </main>
+    <script type="module" src="/assets/login.js"></script>
+  </body>
+</html>
+

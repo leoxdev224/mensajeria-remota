@@ -1,0 +1,108 @@
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { pool } from './db.js';
+import { config } from './config.js';
+
+const COOKIE_NAME = 'shared_messenger_session';
+
+export function cookieName() {
+  return COOKIE_NAME;
+}
+
+export function parseCookies(header = '') {
+  return Object.fromEntries(
+    header.split(';').map((part) => {
+      const index = part.indexOf('=');
+      return index < 0 ? [] : [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())];
+    }).filter((entry) => entry.length === 2)
+  );
+}
+
+export function getClientIp(request) {
+  const forwarded = request.headers['x-forwarded-for'];
+  return typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : request.socket?.remoteAddress || 'unknown';
+}
+
+export function hashIp(request) {
+  return crypto.createHash('sha256').update(`${config.jwtSecret}:${getClientIp(request)}`).digest('hex');
+}
+
+export function createSessionToken(user, sessionId) {
+  return jwt.sign({ sub: user.id, sid: sessionId, role: user.role }, config.jwtSecret, {
+    algorithm: 'HS256',
+    expiresIn: `${config.sessionTtlHours}h`
+  });
+}
+
+export function setSessionCookie(response, token) {
+  response.cookie(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: config.cookieSecure,
+    sameSite: 'strict',
+    path: '/',
+    maxAge: config.sessionTtlHours * 60 * 60 * 1000
+  });
+}
+
+export function clearSessionCookie(response) {
+  response.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    secure: config.cookieSecure,
+    sameSite: 'strict',
+    path: '/'
+  });
+}
+
+export async function authenticateRequest(request) {
+  const token = parseCookies(request.headers.cookie)[COOKIE_NAME];
+  if (!token) return null;
+
+  try {
+    const claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+    if (typeof claims.sub !== 'string' || typeof claims.sid !== 'string') return null;
+    const result = await pool.query(
+      `SELECT u.id, u.username, u.role, u.enabled, u.totp_secret, s.id AS session_id, s.expires_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > NOW()`,
+      [claims.sid, claims.sub]
+    );
+    const user = result.rows[0];
+    if (!user || !user.enabled) return null;
+    return { ...user, sessionId: user.session_id };
+  } catch {
+    return null;
+  }
+}
+
+export function requireAuth(handler) {
+  return async (request, response, next) => {
+    try {
+      const user = await authenticateRequest(request);
+      if (!user) return response.status(401).json({ error: 'Sesión no válida o vencida.' });
+      request.user = user;
+      return handler ? handler(request, response, next) : next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
+export function requireRole(...roles) {
+  return (request, response, next) => {
+    if (!request.user || !roles.includes(request.user.role)) {
+      return response.status(403).json({ error: 'No tenés permiso para esta acción.' });
+    }
+    return next();
+  };
+}
+
+export function requireSameOrigin(request, response, next) {
+  const origin = request.headers.origin;
+  if (!origin) return response.status(403).json({ error: 'Origen de solicitud requerido.' });
+  const protocol = request.headers['x-forwarded-proto'] || (config.cookieSecure ? 'https' : 'http');
+  const expected = `${protocol}://${request.headers.host}`;
+  if (origin !== expected) return response.status(403).json({ error: 'Origen de solicitud no permitido.' });
+  return next();
+}
+

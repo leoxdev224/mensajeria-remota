@@ -1,0 +1,11 @@
+* text=auto
+
+# Keep container and Linux runtime files portable when developed on Windows.
+*.sh text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf

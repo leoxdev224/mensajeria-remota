@@ -1,0 +1,123 @@
+name: shared-messenger
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      portal:
+        condition: service_healthy
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-:8080}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "caddy", "version"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  portal:
+    build:
+      context: ./app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      desktop:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
+      CONTROL_TTL_SECONDS: ${CONTROL_TTL_SECONDS:-45}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-10}
+      SEED_ADMIN_USERNAME: ${SEED_ADMIN_USERNAME}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD}
+      SEED_OPERATOR_USERNAME: ${SEED_OPERATOR_USERNAME}
+      SEED_OPERATOR_PASSWORD: ${SEED_OPERATOR_PASSWORD}
+      BOOTSTRAP_ADMIN_TOTP_SECRET: ${BOOTSTRAP_ADMIN_TOTP_SECRET:-}
+      DESKTOP_HOST: desktop
+      DESKTOP_PORT: 5901
+      DESKTOP_CONTROL_PORT: 6081
+      DESKTOP_CONTROL_TOKEN: ${JWT_SECRET}
+    volumes:
+      - media-data:/data/media
+    networks:
+      - edge
+      - private-db
+      - remote-desktop
+    healthcheck:
+      test: ["CMD", "node", "src/healthcheck.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  desktop:
+    build:
+      context: ./desktop
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      DESKTOP_CONTROL_PORT: 6081
+      DESKTOP_CONTROL_TOKEN: ${JWT_SECRET}
+    volumes:
+      - chromium-profile:/data/chromium
+      - media-data:/shared/images:ro
+    networks:
+      - remote-desktop
+      - browser-egress
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/vnc.pid) && kill -0 $$(cat /tmp/openbox.pid) && kill -0 $$(cat /tmp/chromium.pid) && kill -0 $$(cat /tmp/watchdog.pid) && kill -0 $$(cat /tmp/window-api.pid)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+  db:
+    image: postgres:16.4-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - private-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+networks:
+  edge:
+  private-db:
+    internal: true
+  remote-desktop:
+    internal: true
+  browser-egress:
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:
+  chromium-profile:
+  media-data:

@@ -1,0 +1,26 @@
+# Runtime configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Persistent private state (Docker volumes may be bind-mounted during development)
+data/
+sessions/
+profiles/
+media/
+backups/
+
+# Local tools and build artifacts
+node_modules/
+app/node_modules/
+npm-debug.log*
+.DS_Store
+.idea/
+.vscode/
+work/
+
+# Docker / Caddy runtime state when bind mounts are used
+caddy-data/
+caddy-config/
+postgres-data/
+

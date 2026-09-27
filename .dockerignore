@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+app/node_modules
+data
+sessions
+profiles
+media
+backups
+work
+outputs
+

@@ -1,0 +1,80 @@
+#!/bin/bash
+set -euo pipefail
+
+mkdir -p /data/chromium /shared/images /tmp/runtime-browser
+mkdir -p /tmp/.X11-unix
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+# These Chromium singleton files only identify the previous process/container.
+# Removing them after a container restart preserves the actual browser profile.
+rm -f /data/chromium/SingletonLock /data/chromium/SingletonSocket /data/chromium/SingletonCookie
+chown -R browser:browser /data/chromium /tmp/runtime-browser
+chmod 700 /tmp/runtime-browser
+chmod 1777 /tmp/.X11-unix
+
+cleanup() {
+  kill "${WINDOW_API_PID:-}" "${WATCHDOG_PID:-}" "${CHROMIUM_PID:-}" "${OPENBOX_PID:-}" "${VNC_PID:-}" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+# This VNC listener is deliberately not published by Compose. Only the portal
+# container can reach it through the internal remote-desktop network.
+runuser -u browser -- env HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+  Xvnc :1 -geometry 1440x900 -depth 24 -rfbport 5901 -SecurityTypes None -localhost no &
+VNC_PID=$!
+echo "$VNC_PID" > /tmp/vnc.pid
+
+for _ in $(seq 1 30); do
+  nc -z 127.0.0.1 5901 && break
+  sleep 1
+done
+nc -z 127.0.0.1 5901
+
+runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser openbox-session &
+OPENBOX_PID=$!
+echo "$OPENBOX_PID" > /tmp/openbox.pid
+
+# The entire Chromium user-data directory is a named persistent volume. It is
+# intentionally the single browser identity used by both WhatsApp and Telegram.
+# Chromium's Linux sandbox cannot create its nested namespaces inside this
+# unprivileged Docker container. Keep the container unprivileged rather than
+# granting it SYS_ADMIN; Docker remains the outer isolation boundary.
+runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+  chromium \
+    --user-data-dir=/data/chromium \
+    --no-sandbox \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-dev-shm-usage \
+    --disable-gpu \
+    --window-position=0,0 \
+    --window-size=1440,900 \
+    --start-maximized \
+    --app=https://web.whatsapp.com/ &
+CHROMIUM_PID=$!
+echo "$CHROMIUM_PID" > /tmp/chromium.pid
+
+# A second app-mode window joins the same Chromium process and persistent
+# profile. Both services therefore share the exact same browser identity.
+for _ in $(seq 1 30); do
+  wmctrl -lx 2>/dev/null | grep -qi chromium && break
+  sleep 1
+done
+runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+  chromium --user-data-dir=/data/chromium --no-sandbox --app=https://web.telegram.org/ \
+  >/tmp/telegram-launch.log 2>&1 &
+
+runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+  /usr/local/bin/browser-watchdog.sh &
+WATCHDOG_PID=$!
+echo "$WATCHDOG_PID" > /tmp/watchdog.pid
+
+runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+  DESKTOP_CONTROL_TOKEN="${DESKTOP_CONTROL_TOKEN:?DESKTOP_CONTROL_TOKEN is required}" \
+  DESKTOP_CONTROL_PORT="${DESKTOP_CONTROL_PORT:-6081}" \
+  /usr/local/bin/window-api.py &
+WINDOW_API_PID=$!
+echo "$WINDOW_API_PID" > /tmp/window-api.pid
+
+# A closed Chromium, VNC server, or window manager is a failed desktop. Let
+# Docker's restart policy recreate it while retaining the browser profile.
+wait -n "$VNC_PID" "$OPENBOX_PID" "$CHROMIUM_PID" "$WATCHDOG_PID" "$WINDOW_API_PID"

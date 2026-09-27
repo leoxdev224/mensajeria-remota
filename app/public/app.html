@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Mensajería remota</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <link rel="stylesheet" href="/assets/styles.css">
+  </head>
+  <body class="app-page">
+    <div class="messenger-shell">
+      <nav class="service-rail" aria-label="Aplicaciones y herramientas">
+        <a class="rail-brand" href="/app" title="Mensajería remota" aria-label="Mensajería remota">↗</a>
+        <div class="service-list" aria-label="Servicios">
+          <button class="service-button active" type="button" data-service="whatsapp" aria-label="Mostrar WhatsApp" title="WhatsApp">
+            <span class="service-glyph whatsapp-glyph" aria-hidden="true">WA</span><span>WhatsApp</span>
+          </button>
+          <button class="service-button" type="button" data-service="telegram" aria-label="Mostrar Telegram" title="Telegram">
+            <span class="service-glyph telegram-glyph" aria-hidden="true">TG</span><span>Telegram</span>
+          </button>
+        </div>
+        <div class="rail-tools">
+          <button id="library-nav" class="service-button" type="button" data-drawer="library" aria-label="Abrir biblioteca" title="Biblioteca de imágenes">
+            <span class="tool-glyph" aria-hidden="true">▧</span><span>Archivos</span>
+          </button>
+          <button id="admin-nav" class="service-button" type="button" data-drawer="admin" aria-label="Abrir administración" title="Administración" hidden>
+            <span class="tool-glyph" aria-hidden="true">⚙</span><span>Admin</span>
+          </button>
+          <div class="rail-identity"><strong id="identity"></strong><span>conectado</span></div>
+          <button id="logout" class="service-button" type="button" aria-label="Cerrar sesión" title="Cerrar sesión">
+            <span class="tool-glyph" aria-hidden="true">↪</span><span>Salir</span>
+          </button>
+        </div>
+      </nav>
+
+      <main class="conversation-stage">
+        <header class="stage-toolbar">
+          <div class="service-heading">
+            <span id="active-app-dot" class="active-app-dot whatsapp-dot" aria-hidden="true"></span>
+            <div><p class="eyebrow">SESIÓN COMPARTIDA</p><h1 id="active-app-title">WhatsApp</h1></div>
+          </div>
+          <div class="session-controls">
+            <div class="session-state"><span class="live-dot" aria-hidden="true"></span><strong id="remote-status">Conectando…</strong></div>
+            <div class="control-actions">
+              <button id="request-control" class="button primary">Tomar control</button>
+              <button id="release-control" class="button" hidden>Soltar control</button>
+              <button id="takeover-control" class="button danger" hidden>Forzar control</button>
+            </div>
+          </div>
+        </header>
+        <p id="service-message" class="service-message" role="status" hidden></p>
+        <div class="remote-frame-wrap"><iframe id="remote-frame" title="Mensajería remota compartida" src="/remote" allow="clipboard-read; clipboard-write"></iframe></div>
+        <footer class="stage-footer"><span>Una sola sesión persistente</span><span>•</span><span>IP del servidor</span><span>•</span><span>Control exclusivo</span></footer>
+      </main>
+
+      <aside id="tool-drawer" class="tool-drawer" aria-label="Herramientas" hidden>
+        <header class="drawer-header"><div><p class="eyebrow">HERRAMIENTAS</p><h2 id="drawer-title">Biblioteca</h2></div><button id="close-drawer" class="icon-button" aria-label="Cerrar panel" title="Cerrar">×</button></header>
+
+        <section id="library-view" class="drawer-view">
+          <div class="drawer-section-heading"><div><h3>Imágenes compartidas</h3><p>Disponibles dentro del navegador remoto.</p></div><button id="refresh-images" class="icon-button" title="Actualizar lista" aria-label="Actualizar lista">↻</button></div>
+          <form id="upload-form" class="upload-form">
+            <label class="file-picker"><input id="image-file" name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required><span>Elegir imagen</span></label>
+            <button class="button primary" type="submit">Subir</button>
+          </form>
+          <p id="upload-result" class="small-message" role="status"></p>
+          <div id="image-list" class="image-list" aria-live="polite"></div>
+          <p class="drawer-tip">En WhatsApp o Telegram, abrí el selector de adjuntos y elegí la ruta indicada debajo de cada imagen.</p>
+        </section>
+
+        <section id="admin-view" class="drawer-view" hidden>
+          <div class="drawer-section-heading"><div><h3>Usuarios</h3><p>Cuentas y permisos del portal.</p></div><button id="refresh-admin" class="icon-button" title="Actualizar administración" aria-label="Actualizar administración">↻</button></div>
+          <form id="create-user-form" class="stacked-form">
+            <input name="username" placeholder="Usuario" minlength="3" required>
+            <input name="password" type="password" placeholder="Contraseña (12+ caracteres)" minlength="12" required>
+            <select name="role"><option value="operator">Operador</option><option value="admin">Admin</option></select>
+            <input name="totpSecret" placeholder="Secreto TOTP opcional">
+            <button class="button" type="submit">Crear usuario</button>
+          </form>
+          <div id="user-list" class="user-list"></div>
+          <details class="audit"><summary>Registros de acceso y administración</summary><div id="audit-list" class="audit-list"></div></details>
+        </section>
+      </aside>
+    </div>
+
+    <template id="image-template"><article class="image-row"><a class="image-preview" target="_blank"><img alt=""></a><div class="image-info"><strong></strong><span class="image-meta"></span><code></code></div><div class="image-actions"><button class="button copy-path">Copiar ruta</button><button class="button danger delete-image" hidden>Eliminar</button></div></article></template>
+    <script type="module" src="/assets/app.js"></script>
+  </body>
+</html>

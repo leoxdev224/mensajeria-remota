@@ -1,0 +1,10 @@
+# Production overlay. Use only with a real domain and COOKIE_SECURE=true.
+# docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build
+services:
+  caddy:
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CADDY_SITE_ADDRESS: ${DOMAIN}
+
