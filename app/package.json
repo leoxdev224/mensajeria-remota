@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "test": "node --test tests/totp.test.js",
+    "test:integration": "node --env-file=../.env --test --test-concurrency=1 tests/integration.test.js"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",

@@ -85,6 +85,22 @@ Invoke-WebRequest http://localhost:8080/health
 
 Los cuatro servicios deben figurar como `healthy`. Para detenerlos sin perder el perfil ni las sesiones: `docker compose down`. **No** agregues `-v` salvo que quieras borrar deliberadamente base de datos, perfil Chromium e imágenes.
 
+## Pruebas automáticas
+
+Las pruebas unitarias no necesitan que Docker esté iniciado:
+
+```powershell
+npm --prefix app test
+```
+
+La suite de integración requiere el conjunto local activo y usa las cuentas definidas en el `.env` ignorado por Git:
+
+```powershell
+npm --prefix app run test:integration
+```
+
+La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp/Telegram y permisos de la biblioteca. Crea una imagen PNG mínima, la elimina al terminar, restaura la aplicación que estaba visible, libera el control y cierra sus sesiones. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`; para un admin con MFA también podés definir `TEST_ADMIN_TOTP_SECRET`.
+
 ## Seguridad implementada en el MVP
 
 - Contraseñas con bcrypt (coste 12), cookies HTTP-only `SameSite=Strict`, JWT firmado con registro de sesión en PostgreSQL y vencimiento configurable (8 h por defecto).
