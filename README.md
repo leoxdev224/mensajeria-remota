@@ -133,6 +133,8 @@ El workflow de GitHub Actions ejecuta pruebas, `npm audit`, validación de Compo
 
 ## Despliegue posterior en Ubuntu 24.04
 
+Si la VPS ya utiliza Nginx para otros sitios, no uses el overlay de Caddy. El despliegue aislado para ese escenario está documentado en [`deploy/hostinger/README.md`](./deploy/hostinger/README.md) y usa [`docker-compose.hostinger.yml`](./docker-compose.hostinger.yml): expone el portal únicamente en `127.0.0.1:8080` y conserva Nginx como terminador HTTPS.
+
 1. Creá una VPS con 4 vCPU, 8 GB RAM y 60–80 GB SSD; instalá Docker Engine y el plugin Compose desde el repositorio oficial de Docker.
 2. Cloná el repositorio privado en la VPS, creá un `.env` privado (`chmod 600 .env`) y definí:
 
