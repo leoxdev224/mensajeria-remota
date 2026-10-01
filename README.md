@@ -4,6 +4,12 @@ MVP para compartir **un único perfil persistente de Chromium** que ejecuta What
 
 > Estado: base local ejecutable. No contiene credenciales, dominio, sesiones de WhatsApp/Telegram ni servicios publicados.
 
+## Prototipo nativo para la VPS Windows
+
+La carpeta [`windows-prototype`](./windows-prototype) contiene una prueba técnica que ejecuta Chrome directamente en Windows, sin Docker, WSL, VNC ni acceso al escritorio completo. Transmite únicamente la pestaña activa mediante CDP, guarda el perfil en disco y escucha solo en `127.0.0.1:8090`. Esto permite validar en la máquina local la persistencia y compatibilidad antes de integrarlo con el portal, Caddy y PM2 de la VPS Windows.
+
+No reemplaza todavía al portal autenticado ni debe publicarse directamente. Las instrucciones y pruebas están en [`windows-prototype/README.md`](./windows-prototype/README.md).
+
 ## Arquitectura
 
 ```mermaid

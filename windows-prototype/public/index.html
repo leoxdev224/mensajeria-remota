@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prototipo Windows | Sesión compartida</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <span class="eyebrow">PROTOTIPO LOCAL WINDOWS</span>
+      <h1>Chrome remoto sin Docker</h1>
+    </div>
+    <div class="status-row">
+      <span id="connection" class="pill offline">Desconectado</span>
+      <span id="browser-status" class="pill">Iniciando Chrome</span>
+      <button id="restart-browser" class="secondary" type="button">Reiniciar Chrome</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="services" aria-label="Servicios">
+      <button class="service active" data-service="whatsapp" type="button"><span class="service-icon wa">WA</span>WhatsApp</button>
+      <button class="service" data-service="telegram" type="button"><span class="service-icon tg">TG</span>Telegram</button>
+      <div class="profile-card">
+        <span>Perfil persistente</span>
+        <strong id="profile-id">—</strong>
+        <small id="profile-state">Esperando prueba</small>
+      </div>
+    </aside>
+
+    <section class="viewer-panel">
+      <div class="viewer-toolbar">
+        <div><strong id="active-label">WhatsApp</strong><span id="page-url">Cargando…</span></div>
+        <span id="frame-size">1365 × 768</span>
+      </div>
+      <div id="viewer-wrap" class="viewer-wrap">
+        <canvas id="screen" width="1365" height="768" tabindex="0" aria-label="Pantalla interactiva del navegador remoto"></canvas>
+        <div id="viewer-message" class="viewer-message">Esperando la primera imagen de Chrome…</div>
+      </div>
+      <p class="hint">Hacé clic en la pantalla para enviar teclado y mouse. Pegá texto con Ctrl+V. Esta URL escucha solamente en localhost y todavía no tiene autenticación.</p>
+    </section>
+
+    <aside class="library">
+      <div class="panel-heading"><div><span class="eyebrow">ADJUNTOS</span><h2>Biblioteca local</h2></div><button id="refresh-media" class="icon-button" type="button" title="Actualizar">↻</button></div>
+      <form id="upload-form">
+        <input id="image-input" name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required>
+        <button type="submit">Subir imagen</button>
+      </form>
+      <p class="hint">Elegí “Preparar” y después abrí el selector de adjunto dentro de WhatsApp o Telegram.</p>
+      <div id="media-list" class="media-list"></div>
+      <div id="notice" class="notice" hidden></div>
+    </aside>
+  </main>
+  <script type="module" src="/client.js"></script>
+</body>
+</html>
