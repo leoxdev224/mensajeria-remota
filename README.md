@@ -28,6 +28,8 @@ La única conexión publicada por Compose es Caddy. PostgreSQL, el puerto VNC `5
 
 El panel usa una interfaz tipo Ferdium: WhatsApp y Telegram aparecen como servicios en una barra lateral, pero ambos son ventanas `app-mode` del mismo proceso y perfil persistente de Chromium. Cambiar de servicio solo activa la ventana correspondiente; no crea otra sesión ni expone pestañas, barra de direcciones o escritorio al usuario.
 
+El servicio **Textos** abre el PDF compartido en una tercera ventana del mismo Chromium. Esto permite copiar un comentario y pegarlo en WhatsApp o Telegram dentro del mismo escritorio remoto. Las campañas de imágenes importadas aparecen en Home como **Fotos organizadas**, conservando sus carpetas originales.
+
 ## Roles incluidos
 
 | Capacidad | Admin | Operador |

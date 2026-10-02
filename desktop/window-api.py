@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["DESKTOP_CONTROL_TOKEN"]
 PORT = int(os.environ.get("DESKTOP_CONTROL_PORT", "6081"))
-SERVICES = {"whatsapp": "whatsapp", "telegram": "telegram"}
+SERVICES = {"whatsapp": "whatsapp", "telegram": "telegram", "textos": "textos"}
 
 
 def window_lines():
@@ -81,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
-        match = re.fullmatch(r"/activate/(whatsapp|telegram)", self.path)
+        match = re.fullmatch(r"/activate/(whatsapp|telegram|textos)", self.path)
         if not match:
             return self.send_json(404, {"error": "not_found"})
         service = match.group(1)

@@ -2,6 +2,8 @@
 set -euo pipefail
 
 mkdir -p /data/chromium /shared/images /tmp/runtime-browser
+ln -sfn "/shared/images/Fotos organizadas" "/home/browser/Fotos organizadas"
+chown -h browser:browser "/home/browser/Fotos organizadas"
 mkdir -p /tmp/.X11-unix
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 # These Chromium singleton files only identify the previous process/container.
@@ -63,6 +65,18 @@ done
 runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
   chromium --user-data-dir=/data/chromium --no-sandbox --app=https://web.telegram.org/ \
   >/tmp/telegram-launch.log 2>&1 &
+
+# The shared comments PDF opens as a third app-mode Chromium window. Because it
+# lives in the same X11 session as the messaging services, text copied from the
+# PDF remains available when the operator switches back and presses Ctrl+V.
+TEXTOS_PDF=/shared/images/documentos/TEXTOS.pdf
+if [ -r "$TEXTOS_PDF" ]; then
+  runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+    chromium --user-data-dir=/data/chromium --no-sandbox --app="file://$TEXTOS_PDF" \
+    >/tmp/textos-launch.log 2>&1 &
+else
+  echo "Textos PDF not found at $TEXTOS_PDF; the Textos service will remain unavailable" >&2
+fi
 
 runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
   /usr/local/bin/browser-watchdog.sh &

@@ -248,7 +248,7 @@ test('local MVP integration', async (context) => {
         await request(`/api/images/${uploadedImageId}`, { method: 'DELETE', cookie: adminCookie }).catch(() => {});
       }
       await request('/api/control/takeover', { method: 'POST', cookie: adminCookie }).catch(() => {});
-      if (['whatsapp', 'telegram'].includes(initialApp)) {
+      if (['whatsapp', 'telegram', 'textos'].includes(initialApp)) {
         await request(`/api/apps/${initialApp}/activate`, { method: 'POST', cookie: adminCookie }).catch(() => {});
       }
       await request('/api/control/release', { method: 'POST', cookie: adminCookie }).catch(() => {});

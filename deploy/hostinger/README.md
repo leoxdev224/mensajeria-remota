@@ -63,6 +63,18 @@ systemctl reload nginx
 
 Abrí `https://panel.tudominio.com`, iniciá sesión y cambiá las contraseñas bootstrap desde la administración. Activá MFA para el admin.
 
+## Importar fotos organizadas y el PDF de textos
+
+Copiá los cuatro ZIP y `TEXTOS (1).pdf` a `/root/mensajeria-import/` sin cambiar sus nombres. El importador valida las rutas, exige exactamente las 185 imágenes esperadas, conserva sus cuatro carpetas y guarda el PDF en el volumen privado:
+
+```bash
+chmod 0755 scripts/import-shared-content.sh
+scripts/import-shared-content.sh
+docker compose -f docker-compose.yml -f docker-compose.hostinger.yml up -d --build desktop portal
+```
+
+En el selector de archivos del navegador remoto aparecerá **Fotos organizadas** dentro de Home. El botón **Textos** abre `TEXTOS.pdf` en una tercera ventana del mismo Chromium; el texto copiado allí queda disponible al volver a WhatsApp o Telegram y usar `Ctrl+V`.
+
 ## Operaciones
 
 ```bash

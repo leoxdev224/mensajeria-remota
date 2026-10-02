@@ -29,9 +29,14 @@ function showServiceMessage(message) {
 }
 
 function renderActiveApp() {
-  const isTelegram = state.activeApp === 'telegram';
-  $('#active-app-title').textContent = isTelegram ? 'Telegram' : 'WhatsApp';
-  $('#active-app-dot').className = `active-app-dot ${isTelegram ? 'telegram-dot' : 'whatsapp-dot'}`;
+  const apps = {
+    whatsapp: { title: 'WhatsApp', dot: 'whatsapp-dot' },
+    telegram: { title: 'Telegram', dot: 'telegram-dot' },
+    textos: { title: 'Textos', dot: 'textos-dot' }
+  };
+  const active = apps[state.activeApp] || apps.whatsapp;
+  $('#active-app-title').textContent = active.title;
+  $('#active-app-dot').className = `active-app-dot ${active.dot}`;
   document.querySelectorAll('[data-service]').forEach((button) => button.classList.toggle('active', button.dataset.service === state.activeApp));
 }
 

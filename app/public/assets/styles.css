@@ -48,6 +48,7 @@ input:focus,select:focus { border-color:var(--green); box-shadow:0 0 0 3px #65ef
 .service-glyph,.tool-glyph { display:grid; place-items:center; width:2.25rem; height:2.25rem; border-radius:.78rem; color:white; font-size:.7rem; font-weight:900; letter-spacing:-.03em; }
 .whatsapp-glyph { background:linear-gradient(145deg,#35d882,#168c57); }
 .telegram-glyph { background:linear-gradient(145deg,#4eb9ef,#2583c6); }
+.textos-glyph { background:linear-gradient(145deg,#f49d65,#b6532f); font-size:.58rem; }
 .tool-glyph { color:#cce2d8; background:#20322d; font-size:1.05rem; }
 .rail-identity { display:grid; justify-items:center; gap:.05rem; padding:.55rem .1rem; color:var(--muted); font-size:.58rem; overflow:hidden; }
 .rail-identity strong { max-width:100%; color:#d8e9e1; font-size:.66rem; overflow:hidden; text-overflow:ellipsis; }
@@ -58,6 +59,7 @@ input:focus,select:focus { border-color:var(--green); box-shadow:0 0 0 3px #65ef
 .active-app-dot { width:.75rem; height:.75rem; border-radius:50%; box-shadow:0 0 0 .35rem #35d88218; }
 .whatsapp-dot { background:#35d882; }
 .telegram-dot { background:#43aee8; box-shadow:0 0 0 .35rem #43aee818; }
+.textos-dot { background:#f08b52; box-shadow:0 0 0 .35rem #f08b5218; }
 .session-controls { display:flex; align-items:center; justify-content:flex-end; gap:1rem; }
 .session-state { display:flex; align-items:center; gap:.48rem; color:var(--muted); font-size:.74rem; white-space:nowrap; }
 .live-dot { width:.42rem; height:.42rem; border-radius:50%; background:var(--green); box-shadow:0 0 .8rem var(--green); }
