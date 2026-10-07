@@ -93,6 +93,16 @@ export function requireAuth(handler) {
   };
 }
 
+export function requirePageAuth(request, response, next) {
+  authenticateRequest(request)
+    .then((user) => {
+      if (!user) return response.redirect(302, '/login');
+      request.user = user;
+      return next();
+    })
+    .catch(next);
+}
+
 export function requireRole(...roles) {
   return (request, response, next) => {
     if (!request.user || !roles.includes(request.user.role)) {

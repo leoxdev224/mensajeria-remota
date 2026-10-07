@@ -121,6 +121,10 @@ test('local MVP integration', async (context) => {
 
   await context.test('anonymous and invalid authentication are rejected', async () => {
     await expectStatus('/api/me', 401);
+    const appPage = await expectStatus('/app', 302);
+    assert.equal(appPage.response.headers.get('location'), '/login');
+    const remotePage = await expectStatus('/remote', 302);
+    assert.equal(remotePage.response.headers.get('location'), '/login');
     await expectStatus('/api/login', 401, {
       method: 'POST',
       body: { username: '__integration_invalid__', password: 'definitely-wrong' }

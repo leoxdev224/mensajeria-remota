@@ -17,6 +17,7 @@ import {
   getClientIp,
   hashIp,
   requireAuth,
+  requirePageAuth,
   requireRole,
   requireSameOrigin,
   setSessionCookie
@@ -170,8 +171,8 @@ app.get('/', asyncRoute(async (request, response) => {
   response.redirect(user ? '/app' : '/login');
 }));
 app.get('/login', (_request, response) => response.sendFile(path.join(publicDirectory, 'login.html')));
-app.get('/app', requireAuth(), (_request, response) => response.sendFile(path.join(publicDirectory, 'app.html')));
-app.get('/remote', requireAuth(), (_request, response) => response.sendFile(path.join(publicDirectory, 'remote.html')));
+app.get('/app', requirePageAuth, (_request, response) => response.sendFile(path.join(publicDirectory, 'app.html')));
+app.get('/remote', requirePageAuth, (_request, response) => response.sendFile(path.join(publicDirectory, 'remote.html')));
 app.use('/assets', express.static(path.join(publicDirectory, 'assets'), { maxAge: 0 }));
 app.use('/vendor/novnc', requireAuth(), express.static(path.join('/opt/portal/node_modules/@novnc/novnc'), { maxAge: '1h' }));
 
