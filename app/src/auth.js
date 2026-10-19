@@ -61,7 +61,7 @@ export async function authenticateRequest(request) {
     const claims = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
     if (typeof claims.sub !== 'string' || typeof claims.sid !== 'string') return null;
     const result = await pool.query(
-      `SELECT u.id, u.username, u.role, u.enabled, u.totp_secret_enc, u.recovery_code_hashes,
+      `SELECT u.id, u.username, u.role, u.enabled,
               s.id AS session_id, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id

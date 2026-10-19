@@ -3,24 +3,28 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
-    <title>Acceso | Sesión compartida</title>
+    <meta name="color-scheme" content="light">
+    <title>Bienvenido · Mensajes</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
   <body class="login-page">
+    <section class="login-intro" aria-label="Mensajes">
+      <div class="login-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14v10H11l-5 4v-4H5V5Z"/><path d="M9 9h6M9 12h4"/></svg></span>mensajes</div>
+      <div class="intro-copy"><p class="eyebrow">Más cerca, en equipo.</p><h1>Todas tus<br>conversaciones,<br><em>en un lugar.</em></h1><p>Tu equipo, tus cuentas y todo lo que necesitás para seguir la conversación.</p><div class="intro-services"><span>WhatsApp</span><span>Telegram</span><span>Tu biblioteca</span></div></div>
+      <p class="intro-footer">Un espacio compartido. Una forma más simple de trabajar.</p>
+    </section>
     <main class="login-card" aria-labelledby="login-title">
-      <div class="brand-mark" aria-hidden="true">↗</div>
-      <p class="eyebrow">PORTAL PRIVADO</p>
-      <h1 id="login-title">Sesión compartida</h1>
-      <p class="muted">Accedé al navegador remoto con tu cuenta autorizada.</p>
-      <form id="login-form" novalidate>
+      <p class="eyebrow">Qué bueno verte por acá</p>
+      <h2 id="login-title">Entrá a tu espacio</h2>
+      <p class="muted">Usá tu usuario y contraseña para continuar.</p>
+      <form id="login-form">
         <label>Usuario<input id="username" name="username" autocomplete="username" required minlength="3" autofocus></label>
         <label>Contraseña<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-        <label>Código MFA o recuperación <span class="subtle">si está configurado</span><input id="totpCode" name="totpCode" autocomplete="one-time-code" pattern="[0-9A-Za-z\- ]{6,16}" maxlength="16"></label>
         <p class="form-error" id="login-error" role="alert" hidden></p>
-        <button class="button primary full" type="submit">Ingresar</button>
+        <button class="button primary full" type="submit">Entrar a Mensajes <span aria-hidden="true">→</span></button>
       </form>
+      <p class="login-help">¿Necesitás ayuda para entrar? Contactá al administrador de tu equipo.</p>
     </main>
     <script type="module" src="/assets/login.js"></script>
   </body>

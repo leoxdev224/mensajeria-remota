@@ -3,42 +3,46 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
-    <title>Mensajería remota</title>
+    <meta name="color-scheme" content="light">
+    <title>Mensajes · Tu espacio de trabajo</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
   <body class="app-page">
     <div class="messenger-shell">
       <nav class="service-rail" aria-label="Aplicaciones y herramientas">
-        <a class="rail-brand" href="/app" title="Mensajería remota" aria-label="Mensajería remota">↗</a>
+        <a class="rail-brand" href="/app" aria-label="Mensajes, inicio"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14v10H11l-5 4v-4H5V5Z"/><path d="M9 9h6M9 12h4"/></svg></span><span>mensajes<span class="brand-caption">Tu espacio de trabajo</span></span></a>
+        <p class="rail-label">Conversaciones</p>
         <div class="service-list" aria-label="Servicios">
-          <button class="service-button active" type="button" data-service="whatsapp" aria-label="Mostrar WhatsApp 1" title="WhatsApp 1">
-            <span class="service-glyph whatsapp-glyph" aria-hidden="true">WA1</span><span>WhatsApp 1</span>
+          <button class="service-button active" type="button" data-service="whatsapp" aria-label="Mostrar WhatsApp" title="WhatsApp" aria-pressed="true">
+            <span class="service-glyph whatsapp-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M20 11.5a8 8 0 0 1-11.7 7.1L4 20l1.3-4.2A8 8 0 1 1 20 11.5Z"/><path d="M9 8c0 3.4 1.6 5 5 6l1-2-2-1-1 1-2-2 1-1-1-2-1 1Z"/></svg></span><span>WhatsApp</span>
           </button>
-          <button class="service-button" type="button" data-service="whatsapp2" aria-label="Mostrar WhatsApp 2" title="WhatsApp 2">
-            <span class="service-glyph whatsapp2-glyph" aria-hidden="true">WA2</span><span>WhatsApp 2</span>
+          <button class="service-button" type="button" data-service="whatsapp2" aria-label="Mostrar WhatsApp Publi" title="WhatsApp Publi" aria-pressed="false">
+            <span class="service-glyph whatsapp2-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m4 10 15-5v14L4 14v-4ZM7 15l2 5h3l-2-4M16 6v12"/></svg></span><span>WhatsApp Publi</span>
           </button>
           <button class="service-button" type="button" data-service="telegram" aria-label="Mostrar Telegram" title="Telegram">
-            <span class="service-glyph telegram-glyph" aria-hidden="true">TG</span><span>Telegram</span>
-          </button>
-          <button class="service-button" type="button" data-service="textos" aria-label="Mostrar PDF de textos" title="Textos">
-            <span class="service-glyph textos-glyph" aria-hidden="true">PDF</span><span>Textos</span>
+            <span class="service-glyph telegram-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3 11 18-7-4 17-6-6-4 3v-5l11-6-9 8"/></svg></span><span>Telegram</span>
           </button>
         </div>
         <div class="rail-tools">
-          <button id="library-nav" class="service-button" type="button" data-drawer="library" aria-label="Abrir biblioteca" title="Biblioteca de imágenes">
-            <span class="tool-glyph" aria-hidden="true">▧</span><span>Archivos</span>
+          <p class="rail-label">A mano</p>
+          <button class="service-button" type="button" data-service="textos" aria-label="Mostrar PDF de textos" title="Textos">
+            <span class="service-glyph textos-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6M9 16h6"/></svg></span><span>Textos</span>
           </button>
-          <button id="security-nav" class="service-button" type="button" data-drawer="security" aria-label="Abrir seguridad" title="Seguridad y sesiones">
-            <span class="tool-glyph" aria-hidden="true">◇</span><span>Seguridad</span>
+          <button id="library-nav" class="service-button" type="button" data-drawer="library" aria-label="Abrir biblioteca" title="Biblioteca de imágenes">
+            <span class="tool-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m4 16 5-5 4 4 3-3 4 4"/><circle cx="15.5" cy="8.5" r="1"/></svg></span><span>Biblioteca</span>
+          </button>
+          <button id="security-nav" class="service-button" type="button" data-drawer="security" aria-label="Ver tus accesos" title="Tus accesos">
+            <span class="tool-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></span><span>Tus accesos</span>
           </button>
           <button id="admin-nav" class="service-button" type="button" data-drawer="admin" aria-label="Abrir administración" title="Administración" hidden>
-            <span class="tool-glyph" aria-hidden="true">⚙</span><span>Admin</span>
+            <span class="tool-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v2"/></svg></span><span>Tu equipo</span>
           </button>
-          <div class="rail-identity"><strong id="identity"></strong><span>conectado</span></div>
+        </div>
+        <div class="rail-bottom">
+          <div class="rail-identity"><span id="identity-avatar" class="identity-avatar" aria-hidden="true"></span><div><strong id="identity"></strong><span>Tu cuenta</span></div></div>
           <button id="logout" class="service-button" type="button" aria-label="Cerrar sesión" title="Cerrar sesión">
-            <span class="tool-glyph" aria-hidden="true">↪</span><span>Salir</span>
+            <span class="tool-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M10 4H4v16h6m4-13 5 5-5 5m-6-5h11"/></svg></span><span>Cerrar sesión</span>
           </button>
         </div>
       </nav>
@@ -47,27 +51,27 @@
         <header class="stage-toolbar">
           <div class="service-heading">
             <span id="active-app-dot" class="active-app-dot whatsapp-dot" aria-hidden="true"></span>
-            <div><p class="eyebrow">SESIÓN COMPARTIDA</p><h1 id="active-app-title">WhatsApp 1</h1></div>
+            <div><p class="eyebrow">Tu bandeja compartida</p><h1 id="active-app-title">WhatsApp</h1></div>
           </div>
           <div class="session-controls">
             <div class="session-state"><span class="live-dot" aria-hidden="true"></span><strong id="remote-status">Conectando…</strong></div>
             <div class="control-actions">
-              <button id="request-control" class="button primary">Tomar control</button>
-              <button id="release-control" class="button" hidden>Soltar control</button>
-              <button id="takeover-control" class="button danger" hidden>Forzar control</button>
+              <button id="request-control" class="button primary">Empezar a usar</button>
+              <button id="release-control" class="button" hidden>Dejar de usar</button>
+              <button id="takeover-control" class="button danger" hidden>Tomar el control</button>
             </div>
           </div>
         </header>
         <p id="service-message" class="service-message" role="status" hidden></p>
         <div class="remote-frame-wrap"><iframe id="remote-frame" title="Mensajería remota compartida" src="/remote" allow="clipboard-read; clipboard-write"></iframe></div>
-        <footer class="stage-footer"><span>Una sola sesión persistente</span><span>•</span><span>IP del servidor</span><span>•</span><span>Control exclusivo</span></footer>
+        <footer class="stage-footer"><span class="footer-dot" aria-hidden="true"></span><span>Un espacio para todo el equipo</span><span class="footer-note">Una persona a la vez, todos conectados.</span></footer>
       </main>
 
       <aside id="tool-drawer" class="tool-drawer" aria-label="Herramientas" hidden>
-        <header class="drawer-header"><div><p class="eyebrow">HERRAMIENTAS</p><h2 id="drawer-title">Biblioteca</h2></div><button id="close-drawer" class="icon-button" aria-label="Cerrar panel" title="Cerrar">×</button></header>
+        <header class="drawer-header"><div><p class="eyebrow">Siempre a mano</p><h2 id="drawer-title">Biblioteca</h2></div><button id="close-drawer" class="icon-button" aria-label="Cerrar panel" title="Cerrar">×</button></header>
 
         <section id="library-view" class="drawer-view">
-          <div class="drawer-section-heading"><div><h3>Imágenes compartidas</h3><p>Disponibles dentro del navegador remoto.</p></div><button id="refresh-images" class="icon-button" title="Actualizar lista" aria-label="Actualizar lista">↻</button></div>
+          <div class="drawer-section-heading"><div><h3>Fotos para tus mensajes</h3><p>Subilas acá y usalas en tus conversaciones.</p></div><button id="refresh-images" class="icon-button" title="Actualizar lista" aria-label="Actualizar lista">↻</button></div>
           <div class="library-search"><input id="image-search" type="search" placeholder="Buscar por nombre o etiqueta"><span id="library-usage"></span></div>
           <form id="upload-form" class="upload-form">
             <label class="file-picker"><input id="image-file" name="image" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required><span>Elegir imagen</span></label>
@@ -92,33 +96,7 @@
         </section>
 
         <section id="security-view" class="drawer-view" hidden>
-          <div class="drawer-section-heading"><div><h3>Autenticación</h3><p>Protegé tu cuenta con una aplicación TOTP.</p></div><button id="refresh-security" class="icon-button" title="Actualizar seguridad" aria-label="Actualizar seguridad">↻</button></div>
-          <div class="security-card">
-            <strong id="mfa-status">Comprobando MFA…</strong>
-            <p id="mfa-description" class="muted"></p>
-            <button id="start-mfa" class="button primary" type="button">Activar MFA</button>
-            <form id="disable-mfa-form" class="stacked-form" hidden>
-              <input name="password" type="password" autocomplete="current-password" placeholder="Contraseña actual" required>
-              <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código de 6 dígitos" pattern="[0-9 ]{6,8}" required>
-              <button class="button danger" type="submit">Desactivar MFA</button>
-            </form>
-          </div>
-          <div id="mfa-enrollment" class="security-card enrollment-card" hidden>
-            <h3>Escaneá el código QR</h3>
-            <img id="mfa-qr" class="mfa-qr" alt="Código QR para configurar MFA">
-            <p class="muted">Si no podés escanearlo, ingresá esta clave manualmente:</p>
-            <code id="mfa-secret" class="secret-code"></code>
-            <form id="confirm-mfa-form" class="stacked-form">
-              <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Código generado" pattern="[0-9 ]{6,8}" required>
-              <button class="button primary" type="submit">Confirmar activación</button>
-            </form>
-          </div>
-          <div id="recovery-codes" class="security-card" hidden>
-            <h3>Códigos de recuperación</h3>
-            <p class="muted">Guardalos ahora en un lugar seguro. Cada código funciona una sola vez.</p>
-            <pre id="recovery-code-list" class="recovery-code-list"></pre>
-            <button id="copy-recovery-codes" class="button" type="button">Copiar códigos</button>
-          </div>
+          <div class="drawer-section-heading"><div><h3>Dispositivos conectados</h3><p>Podés cerrar los accesos que ya no uses.</p></div><button id="refresh-security" class="icon-button" title="Actualizar accesos" aria-label="Actualizar accesos">↻</button></div>
           <div class="drawer-section-heading session-heading"><div><h3>Sesiones activas</h3><p>Revocá accesos de otros dispositivos.</p></div><button id="revoke-other-sessions" class="button small" type="button">Cerrar las demás</button></div>
           <div id="session-list" class="session-list"></div>
         </section>

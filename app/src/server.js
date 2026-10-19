@@ -6,7 +6,6 @@ import path from 'node:path';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
-import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { initializeDatabase, pool, closeDatabase } from './db.js';
@@ -23,8 +22,6 @@ import {
   setSessionCookie
 } from './auth.js';
 import { audit } from './audit.js';
-import { verifyTotp } from './totp.js';
-import { decryptSecret, encryptSecret, generateRecoveryCodes, generateTotpSecret, hashRecoveryCode } from './security.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -53,7 +50,7 @@ function asyncRoute(handler) {
 }
 
 function safeUser(user) {
-  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, hasTotp: Boolean(user.totp_secret_enc) };
+  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled };
 }
 
 function validateUsername(value) {
@@ -135,32 +132,6 @@ async function desktopControl(pathname, method = 'GET') {
   return payload;
 }
 
-function cookieOptions() {
-  return { httpOnly: true, secure: config.cookieSecure, sameSite: 'strict', path: '/' };
-}
-
-async function verifySecondFactor(user, code, { consumeRecovery = true } = {}) {
-  if (!user.totp_secret_enc) return { ok: true, recoveryUsed: false };
-  const normalized = String(code || '').trim();
-  try {
-    if (/^\d{6}$/.test(normalized) && verifyTotp(normalized, decryptSecret(user.totp_secret_enc))) {
-      return { ok: true, recoveryUsed: false };
-    }
-  } catch {
-    return { ok: false, recoveryUsed: false };
-  }
-  if (!consumeRecovery) return { ok: false, recoveryUsed: false };
-  const recoveryHash = hashRecoveryCode(normalized);
-  const consumed = await pool.query(
-    `UPDATE users
-     SET recovery_code_hashes = array_remove(recovery_code_hashes, $2), updated_at = NOW()
-     WHERE id = $1 AND $2 = ANY(recovery_code_hashes)
-     RETURNING id`,
-    [user.id, recoveryHash]
-  );
-  return { ok: Boolean(consumed.rowCount), recoveryUsed: Boolean(consumed.rowCount) };
-}
-
 app.get('/health', asyncRoute(async (_request, response) => {
   await pool.query('SELECT 1');
   response.json({ ok: true });
@@ -177,7 +148,7 @@ app.use('/assets', express.static(path.join(publicDirectory, 'assets'), { maxAge
 app.use('/vendor/novnc', requireAuth(), express.static(path.join('/opt/portal/node_modules/@novnc/novnc'), { maxAge: '1h' }));
 
 app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) => {
-  const { username, password, totpCode } = request.body || {};
+  const { username, password } = request.body || {};
   const attemptKey = `${getClientIp(request)}:${String(username || '').toLowerCase()}`;
   const attempt = loginAttempts.get(attemptKey);
   if (attempt && attempt.until > Date.now()) return response.status(429).json({ error: 'Demasiados intentos. Probá nuevamente en unos minutos.' });
@@ -185,12 +156,11 @@ app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) =
   const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
   const user = result.rows[0];
   const passwordOk = user && user.enabled && await bcrypt.compare(String(password || ''), user.password_hash);
-  const secondFactor = passwordOk ? await verifySecondFactor(user, totpCode) : { ok: false, recoveryUsed: false };
-  if (!secondFactor.ok) {
+  if (!passwordOk) {
     const failures = (attempt?.failures || 0) + 1;
     loginAttempts.set(attemptKey, { failures, until: failures >= 5 ? Date.now() + 15 * 60_000 : 0 });
     await audit(request, 'login_failed', { target: typeof username === 'string' ? username.slice(0, 64) : null });
-    return response.status(401).json({ error: 'Usuario, contraseña o código de verificación incorrecto.' });
+    return response.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
   }
 
   loginAttempts.delete(attemptKey);
@@ -203,7 +173,6 @@ app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) =
   setSessionCookie(response, createSessionToken(user, sessionId));
   request.user = user;
   await audit(request, 'login_succeeded');
-  if (secondFactor.recoveryUsed) await audit(request, 'mfa_recovery_code_used');
   response.json({ user: safeUser(user) });
 }));
 
@@ -253,69 +222,6 @@ app.post('/api/sessions/revoke-others', requireAuth(), requireSameOrigin, asyncR
   );
   await audit(request, 'other_sessions_revoked', { details: { count: result.rowCount } });
   response.json({ revoked: result.rowCount });
-}));
-
-app.post('/api/mfa/enroll/start', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  const secret = generateTotpSecret();
-  const issuer = 'Mensajeria remota';
-  const label = `${issuer}:${request.user.username}`;
-  const otpauthUri = `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
-  await pool.query(
-    `UPDATE users
-     SET pending_totp_secret_enc = $1, pending_totp_expires_at = NOW() + INTERVAL '10 minutes', updated_at = NOW()
-     WHERE id = $2`,
-    [encryptSecret(secret), request.user.id]
-  );
-  const qrDataUrl = await QRCode.toDataURL(otpauthUri, { errorCorrectionLevel: 'M', margin: 2, width: 240 });
-  await audit(request, 'mfa_enrollment_started');
-  response.json({ secret, otpauthUri, qrDataUrl, expiresInSeconds: 600 });
-}));
-
-app.post('/api/mfa/enroll/confirm', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  const result = await pool.query(
-    `SELECT pending_totp_secret_enc, pending_totp_expires_at
-     FROM users WHERE id = $1`,
-    [request.user.id]
-  );
-  const pending = result.rows[0];
-  if (!pending?.pending_totp_secret_enc || !pending.pending_totp_expires_at || new Date(pending.pending_totp_expires_at) <= new Date()) {
-    return response.status(400).json({ error: 'El enrolamiento venció. Generá un QR nuevo.' });
-  }
-  const secret = decryptSecret(pending.pending_totp_secret_enc);
-  if (!verifyTotp(request.body?.code, secret)) return response.status(400).json({ error: 'El código no es válido.' });
-  const recoveryCodes = generateRecoveryCodes();
-  const recoveryHashes = recoveryCodes.map(hashRecoveryCode);
-  await pool.query(
-    `UPDATE users
-     SET totp_secret_enc = pending_totp_secret_enc,
-         pending_totp_secret_enc = NULL,
-         pending_totp_expires_at = NULL,
-         recovery_code_hashes = $2,
-         updated_at = NOW()
-     WHERE id = $1`,
-    [request.user.id, recoveryHashes]
-  );
-  await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL', [request.user.id, request.user.sessionId]);
-  await audit(request, 'mfa_enabled');
-  response.json({ recoveryCodes });
-}));
-
-app.post('/api/mfa/disable', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  const result = await pool.query('SELECT id, password_hash, totp_secret_enc FROM users WHERE id = $1', [request.user.id]);
-  const user = result.rows[0];
-  const passwordOk = user && await bcrypt.compare(String(request.body?.password || ''), user.password_hash);
-  const factor = passwordOk ? await verifySecondFactor(user, request.body?.code, { consumeRecovery: false }) : { ok: false };
-  if (!passwordOk || !factor.ok || !user.totp_secret_enc) return response.status(400).json({ error: 'Contraseña o código MFA incorrecto.' });
-  await pool.query(
-    `UPDATE users
-     SET totp_secret_enc = NULL, pending_totp_secret_enc = NULL, pending_totp_expires_at = NULL,
-         recovery_code_hashes = '{}', updated_at = NOW()
-     WHERE id = $1`,
-    [request.user.id]
-  );
-  await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL', [request.user.id, request.user.sessionId]);
-  await audit(request, 'mfa_disabled');
-  response.status(204).end();
 }));
 
 app.get('/api/control', requireAuth(), asyncRoute(async (request, response) => {
@@ -481,7 +387,7 @@ app.delete('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOr
 }));
 
 app.get('/api/admin/users', requireAuth(), requireRole('admin'), asyncRoute(async (_request, response) => {
-  const result = await pool.query('SELECT id, username, role, enabled, totp_secret_enc, created_at, updated_at FROM users ORDER BY username');
+  const result = await pool.query('SELECT id, username, role, enabled, created_at, updated_at FROM users ORDER BY username');
   response.json({ users: result.rows.map(safeUser) });
 }));
 
@@ -502,15 +408,14 @@ app.post('/api/admin/users', requireAuth(), requireRole('admin'), requireSameOri
     throw error;
   }
   await audit(request, 'user_created', { target: id, details: { username, role } });
-  response.status(201).json({ id, username, role, enabled: true, hasTotp: false });
+  response.status(201).json({ id, username, role, enabled: true });
 }));
 
 app.patch('/api/admin/users/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
-  const { enabled, password, role, resetMfa } = request.body || {};
+  const { enabled, password, role } = request.body || {};
   if (typeof enabled !== 'undefined' && typeof enabled !== 'boolean') return response.status(400).json({ error: 'Estado no válido.' });
   if (typeof password !== 'undefined' && !validPassword(password)) return response.status(400).json({ error: 'La contraseña debe tener al menos 12 caracteres.' });
   if (typeof role !== 'undefined' && !['admin', 'operator'].includes(role)) return response.status(400).json({ error: 'Rol no válido.' });
-  if (typeof resetMfa !== 'undefined' && typeof resetMfa !== 'boolean') return response.status(400).json({ error: 'Estado MFA no válido.' });
   if (request.params.id === request.user.id && (enabled === false || role === 'operator')) return response.status(400).json({ error: 'No podés desactivar ni degradar tu propia cuenta.' });
   const current = await pool.query('SELECT id, username FROM users WHERE id = $1', [request.params.id]);
   if (!current.rowCount) return response.status(404).json({ error: 'Usuario no encontrado.' });
@@ -519,16 +424,13 @@ app.patch('/api/admin/users/:id', requireAuth(), requireRole('admin'), requireSa
   if (typeof enabled === 'boolean') { values.push(enabled); updates.push(`enabled = $${values.length}`); }
   if (typeof role === 'string') { values.push(role); updates.push(`role = $${values.length}`); }
   if (typeof password === 'string') { values.push(await bcrypt.hash(password, 12)); updates.push(`password_hash = $${values.length}`); }
-  if (resetMfa === true) {
-    updates.push("totp_secret_enc = NULL", "pending_totp_secret_enc = NULL", "pending_totp_expires_at = NULL", "recovery_code_hashes = '{}'");
-  }
   if (!updates.length) return response.status(400).json({ error: 'No hay cambios para aplicar.' });
   values.push(request.params.id);
   await pool.query(`UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`, values);
-  if (enabled === false || typeof password === 'string' || resetMfa === true) {
+  if (enabled === false || typeof password === 'string') {
     await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [request.params.id]);
   }
-  await audit(request, 'user_updated', { target: request.params.id, details: { username: current.rows[0].username, enabled, role, passwordChanged: typeof password === 'string', mfaReset: resetMfa === true } });
+  await audit(request, 'user_updated', { target: request.params.id, details: { username: current.rows[0].username, enabled, role, passwordChanged: typeof password === 'string' } });
   response.status(204).end();
 }));
 
@@ -608,7 +510,6 @@ async function start() {
 
 async function runHousekeeping() {
   await pool.query("DELETE FROM sessions WHERE (expires_at < NOW() OR revoked_at IS NOT NULL) AND created_at < NOW() - INTERVAL '30 days'");
-  await pool.query("UPDATE users SET pending_totp_secret_enc = NULL, pending_totp_expires_at = NULL WHERE pending_totp_expires_at < NOW()");
   await pool.query("DELETE FROM audit_logs WHERE created_at < NOW() - ($1::text || ' days')::interval", [config.auditRetentionDays]);
 }
 

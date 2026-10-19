@@ -31,7 +31,7 @@ docker run --rm -v "${project_name}_chromium-profile:/source:ro" alpine:3.20 \
   tar -C /source -czf - . \
   | restic backup --stdin --stdin-filename chromium-profile.tar.gz --tag "${project_name}" --tag chromium-profile
 
-echo 'Backing up WhatsApp 2 Chromium profile…'
+echo 'Backing up WhatsApp Publi Chromium profile…'
 docker run --rm -v "${project_name}_chromium-whatsapp-2-profile:/source:ro" alpine:3.20 \
   tar -C /source -czf - . \
   | restic backup --stdin --stdin-filename chromium-whatsapp-2-profile.tar.gz --tag "${project_name}" --tag chromium-whatsapp-2-profile

@@ -24,7 +24,6 @@ export const config = Object.freeze({
     password: required('DB_PASSWORD', 12)
   },
   jwtSecret: required('JWT_SECRET', 32),
-  dataEncryptionKey: required('DATA_ENCRYPTION_KEY', 32),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionTtlHours: number('SESSION_TTL_HOURS', 8, 1, 24),
   controlTtlSeconds: number('CONTROL_TTL_SECONDS', 45, 15, 300),
@@ -36,8 +35,7 @@ export const config = Object.freeze({
     adminUsername: required('SEED_ADMIN_USERNAME', 3),
     adminPassword: required('SEED_ADMIN_PASSWORD', 12),
     operatorUsername: required('SEED_OPERATOR_USERNAME', 3),
-    operatorPassword: required('SEED_OPERATOR_PASSWORD', 12),
-    adminTotpSecret: process.env.BOOTSTRAP_ADMIN_TOTP_SECRET || null
+    operatorPassword: required('SEED_OPERATOR_PASSWORD', 12)
   },
   desktop: {
     host: required('DESKTOP_HOST'),

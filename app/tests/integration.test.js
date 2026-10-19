@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 
 const baseUrl = String(process.env.TEST_BASE_URL || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const origin = new URL(baseUrl).origin;
@@ -8,45 +7,13 @@ const origin = new URL(baseUrl).origin;
 const credentials = {
   admin: {
     username: process.env.TEST_ADMIN_USERNAME || process.env.SEED_ADMIN_USERNAME,
-    password: process.env.TEST_ADMIN_PASSWORD || process.env.SEED_ADMIN_PASSWORD,
-    totpSecret: process.env.TEST_ADMIN_TOTP_SECRET || process.env.BOOTSTRAP_ADMIN_TOTP_SECRET || ''
+    password: process.env.TEST_ADMIN_PASSWORD || process.env.SEED_ADMIN_PASSWORD
   },
   operator: {
     username: process.env.TEST_OPERATOR_USERNAME || process.env.SEED_OPERATOR_USERNAME,
     password: process.env.TEST_OPERATOR_PASSWORD || process.env.SEED_OPERATOR_PASSWORD
   }
 };
-
-function decodeBase32(value) {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const normalized = String(value || '').toUpperCase().replace(/[\s=]/g, '');
-  let bits = 0;
-  let current = 0;
-  const output = [];
-  for (const character of normalized) {
-    const index = alphabet.indexOf(character);
-    if (index < 0) return null;
-    current = (current << 5) | index;
-    bits += 5;
-    if (bits >= 8) {
-      output.push((current >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(output);
-}
-
-function currentTotp(secretValue) {
-  if (!secretValue) return '';
-  const secret = decodeBase32(secretValue);
-  if (!secret) throw new Error('TEST_ADMIN_TOTP_SECRET is not valid Base32.');
-  const message = Buffer.alloc(8);
-  message.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const digest = crypto.createHmac('sha1', secret).update(message).digest();
-  const offset = digest[digest.length - 1] & 15;
-  const value = ((digest[offset] & 127) << 24) | (digest[offset + 1] << 16) | (digest[offset + 2] << 8) | digest[offset + 3];
-  return String(value % 1_000_000).padStart(6, '0');
-}
 
 function sessionCookie(response) {
   const header = response.headers.getSetCookie?.()[0] || response.headers.get('set-cookie');
@@ -86,14 +53,13 @@ async function expectStatus(pathname, status, options) {
   return result;
 }
 
-async function login(account, role, secondFactor) {
+async function login(account, role) {
   assert.ok(account.username && account.password, `Missing ${role} test credentials.`);
   const { response, payload } = await expectStatus('/api/login', 200, {
     method: 'POST',
     body: {
       username: account.username,
-      password: account.password,
-      totpCode: secondFactor ?? (role === 'admin' ? currentTotp(account.totpSecret) : '')
+      password: account.password
     }
   });
   assert.equal(payload.user.role, role);
@@ -110,9 +76,6 @@ test('local MVP integration', async (context) => {
   let operatorCookie;
   let uploadedImageId;
   let initialApp;
-  let operatorUserId;
-  let operatorHadMfa = false;
-  let operatorMfaChanged = false;
 
   await context.test('health endpoint is available', async () => {
     const { payload } = await expectStatus('/health', 200);
@@ -141,40 +104,15 @@ test('local MVP integration', async (context) => {
       assert.equal(adminMe.payload.user.role, 'admin');
       assert.equal(operatorMe.payload.user.role, 'operator');
       const users = await expectStatus('/api/admin/users', 200, { cookie: adminCookie });
-      const operatorUser = users.payload.users.find((user) => user.username === credentials.operator.username);
-      assert.ok(operatorUser);
-      operatorUserId = operatorUser.id;
-      operatorHadMfa = operatorUser.hasTotp;
+      assert.ok(users.payload.users.some((user) => user.username === credentials.operator.username));
       await expectStatus('/api/admin/users', 403, { cookie: operatorCookie });
       await expectStatus('/api/admin/audit', 403, { cookie: operatorCookie });
     });
 
-    await context.test('MFA enrollment, QR and recovery codes work', { skip: operatorHadMfa }, async () => {
-      const enrollment = await expectStatus('/api/mfa/enroll/start', 200, { method: 'POST', cookie: operatorCookie });
-      assert.match(enrollment.payload.qrDataUrl, /^data:image\/png;base64,/);
-      assert.match(enrollment.payload.secret, /^[A-Z2-7]{32}$/);
-
-      const confirmation = await expectStatus('/api/mfa/enroll/confirm', 200, {
-        method: 'POST',
-        cookie: operatorCookie,
-        body: { code: currentTotp(enrollment.payload.secret) }
-      });
-      operatorMfaChanged = true;
-      assert.equal(confirmation.payload.recoveryCodes.length, 10);
-
-      await expectStatus('/api/logout', 204, { method: 'POST', cookie: operatorCookie });
-      operatorCookie = await login(credentials.operator, 'operator', confirmation.payload.recoveryCodes[0]);
-      const me = await expectStatus('/api/me', 200, { cookie: operatorCookie });
-      assert.equal(me.payload.user.hasTotp, true);
-
-      await expectStatus('/api/mfa/disable', 204, {
-        method: 'POST',
-        cookie: operatorCookie,
-        body: { password: credentials.operator.password, code: currentTotp(enrollment.payload.secret) }
-      });
-      operatorMfaChanged = false;
-      const disabled = await expectStatus('/api/me', 200, { cookie: operatorCookie });
-      assert.equal(disabled.payload.user.hasTotp, false);
+    await context.test('retired MFA routes cannot enable a second factor', async () => {
+      for (const path of ['/api/mfa/enroll/start', '/api/mfa/enroll/confirm', '/api/mfa/disable']) {
+        await expectStatus(path, 404, { method: 'POST', cookie: adminCookie, body: {} });
+      }
     });
 
     await context.test('active sessions can be inspected and revoked', async () => {
@@ -247,9 +185,6 @@ test('local MVP integration', async (context) => {
     });
   } finally {
     if (adminCookie) {
-      if (operatorMfaChanged && operatorUserId) {
-        await request(`/api/admin/users/${operatorUserId}`, { method: 'PATCH', cookie: adminCookie, body: { resetMfa: true } }).catch(() => {});
-      }
       if (uploadedImageId) {
         await request(`/api/images/${uploadedImageId}`, { method: 'DELETE', cookie: adminCookie }).catch(() => {});
       }

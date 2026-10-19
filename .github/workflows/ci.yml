@@ -16,7 +16,6 @@ jobs:
       POSTGRES_USER: remote_panel
       POSTGRES_PASSWORD: ci-postgres-password-long-enough
       JWT_SECRET: ci-session-signing-key-that-is-long-enough-1234
-      DATA_ENCRYPTION_KEY: Y2ktMzItYnl0ZS1kYXRhLWVuY3J5cHRpb24ta2V5ISE=
       DESKTOP_CONTROL_TOKEN: ci-desktop-control-token-that-is-long-enough
       SEED_ADMIN_USERNAME: admin
       SEED_ADMIN_PASSWORD: ci-admin-password-long-enough

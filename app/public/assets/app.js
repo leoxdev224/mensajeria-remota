@@ -1,4 +1,4 @@
-const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], recoveryCodes: [], activeApp: 'whatsapp', drawer: null };
+const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', drawer: null };
 const $ = (selector) => document.querySelector(selector);
 
 async function api(path, options = {}) {
@@ -30,15 +30,19 @@ function showServiceMessage(message) {
 
 function renderActiveApp() {
   const apps = {
-    whatsapp: { title: 'WhatsApp 1', dot: 'whatsapp-dot' },
-    whatsapp2: { title: 'WhatsApp 2', dot: 'whatsapp2-dot' },
+    whatsapp: { title: 'WhatsApp', dot: 'whatsapp-dot' },
+    whatsapp2: { title: 'WhatsApp Publi', dot: 'whatsapp2-dot' },
     telegram: { title: 'Telegram', dot: 'telegram-dot' },
     textos: { title: 'Textos', dot: 'textos-dot' }
   };
   const active = apps[state.activeApp] || apps.whatsapp;
   $('#active-app-title').textContent = active.title;
   $('#active-app-dot').className = `active-app-dot ${active.dot}`;
-  document.querySelectorAll('[data-service]').forEach((button) => button.classList.toggle('active', button.dataset.service === state.activeApp));
+  document.querySelectorAll('[data-service]').forEach((button) => {
+    const selected = button.dataset.service === state.activeApp;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
 }
 
 async function refreshApps() {
@@ -70,7 +74,7 @@ function openDrawer(name) {
   $('#library-view').hidden = state.drawer !== 'library';
   $('#admin-view').hidden = state.drawer !== 'admin';
   $('#security-view').hidden = state.drawer !== 'security';
-  $('#drawer-title').textContent = ({ admin: 'Administración', security: 'Seguridad', library: 'Biblioteca' })[state.drawer] || 'Herramientas';
+  $('#drawer-title').textContent = ({ admin: 'Tu equipo', security: 'Tus accesos', library: 'Biblioteca' })[state.drawer] || 'Herramientas';
   document.querySelectorAll('[data-drawer]').forEach((button) => button.classList.toggle('active', button.dataset.drawer === state.drawer));
   if (state.drawer === 'security') refreshSecurity().catch((error) => alert(error.message));
 }
@@ -82,16 +86,16 @@ function renderControl() {
   const release = $('#release-control');
   const takeover = $('#takeover-control');
   if (control?.canControl) {
-    status.textContent = 'Tenés el control del navegador';
+    status.textContent = 'Estás al mando';
     status.className = 'status-own';
     request.hidden = true; release.hidden = false; takeover.hidden = true;
   } else if (control?.controllerUsername) {
-    status.textContent = `${control.controllerUsername} tiene el control · estás observando`;
+    status.textContent = `${control.controllerUsername} está usando la cuenta`;
     status.className = 'status-view';
     request.hidden = false; release.hidden = true;
     takeover.hidden = state.user.role !== 'admin';
   } else {
-    status.textContent = 'Nadie controla el navegador';
+    status.textContent = 'Todo listo para empezar';
     status.className = 'status-idle';
     request.hidden = false; release.hidden = true; takeover.hidden = true;
   }
@@ -172,7 +176,7 @@ function renderUsers(users) {
     const name = document.createElement('strong');
     name.textContent = user.username;
     const details = document.createElement('span');
-    details.textContent = `${user.role}${user.hasTotp ? ' · MFA' : ''}${user.enabled ? '' : ' · desactivado'}`;
+    details.textContent = `${user.role === 'admin' ? 'Administrador' : 'Operador'}${user.enabled ? '' : ' · desactivado'}`;
     left.append(name, details);
     row.append(left);
     if (user.id !== state.user.id) {
@@ -201,17 +205,6 @@ function renderUsers(users) {
         try { await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ password }) }); alert('Contraseña actualizada.'); } catch (error) { alert(error.message); }
       });
       actions.append(role, toggle, reset);
-      if (user.hasTotp) {
-        const resetMfa = document.createElement('button');
-        resetMfa.className = 'button small danger';
-        resetMfa.textContent = 'MFA';
-        resetMfa.title = 'Restablecer MFA y cerrar sus sesiones';
-        resetMfa.addEventListener('click', async () => {
-          if (!confirm(`¿Restablecer MFA para ${user.username}? Se cerrarán sus sesiones activas.`)) return;
-          try { await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ resetMfa: true }) }); await refreshAdmin(); } catch (error) { alert(error.message); }
-        });
-        actions.append(resetMfa);
-      }
       row.append(actions);
     }
     list.append(row);
@@ -219,12 +212,21 @@ function renderUsers(users) {
 }
 
 function renderAudit(events) {
+  const labels = {
+    login_succeeded: 'Ingresó a su cuenta', login_failed: 'Intento de ingreso fallido', logout: 'Cerró sesión',
+    session_revoked: 'Cerró un acceso', other_sessions_revoked: 'Cerró sus otros accesos',
+    remote_control_acquired: 'Empezó a usar la cuenta', remote_control_taken_over: 'Tomó el control',
+    remote_control_released: 'Dejó de usar la cuenta', remote_app_activated: 'Cambió de conversación',
+    remote_view_started: 'Abrió la bandeja compartida', image_uploaded: 'Subió una imagen',
+    image_tags_updated: 'Editó las etiquetas de una imagen', image_deleted: 'Eliminó una imagen',
+    user_created: 'Agregó una persona al equipo', user_updated: 'Actualizó una cuenta'
+  };
   const list = $('#audit-list');
   list.innerHTML = '';
   for (const event of events) {
     const row = document.createElement('div');
     row.className = 'audit-row';
-    row.textContent = `${formatDate(event.created_at)} · ${event.username || 'sistema'} · ${event.event_type}`;
+    row.textContent = `${formatDate(event.created_at)} · ${event.username || 'Sistema'} · ${labels[event.event_type] || event.event_type.replaceAll('_', ' ')}`;
     list.append(row);
   }
 }
@@ -244,13 +246,16 @@ function renderSessions() {
     const title = document.createElement('strong');
     title.textContent = session.current ? 'Esta sesión' : 'Otra sesión';
     const meta = document.createElement('span');
-    meta.textContent = `${formatDate(session.last_seen_at)} · ${session.user_agent || 'Navegador no identificado'}`;
+    const agent = session.user_agent || '';
+    const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox' : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : 'Navegador';
+    const device = /Android/.test(agent) ? 'Android' : /iPhone|iPad/.test(agent) ? 'iPhone / iPad' : /Windows/.test(agent) ? 'Windows' : /Macintosh/.test(agent) ? 'Mac' : /Linux/.test(agent) ? 'Linux' : '';
+    meta.textContent = `${browser}${device ? ` en ${device}` : ''} · Última actividad: ${formatDate(session.last_seen_at)}`;
     details.append(title, meta);
     row.append(details);
     if (!session.current) {
       const revoke = document.createElement('button');
       revoke.className = 'button small danger';
-      revoke.textContent = 'Revocar';
+      revoke.textContent = 'Cerrar acceso';
       revoke.addEventListener('click', async () => {
         try { await api(`/api/sessions/${session.id}`, { method: 'DELETE' }); await refreshSecurity(); } catch (error) { alert(error.message); }
       });
@@ -260,21 +265,10 @@ function renderSessions() {
   }
 }
 
-function renderSecurity() {
-  $('#mfa-status').textContent = state.user.hasTotp ? 'MFA activado' : 'MFA desactivado';
-  $('#mfa-description').textContent = state.user.hasTotp
-    ? 'Tu cuenta exige un código TOTP o un código de recuperación al ingresar.'
-    : 'Activá MFA para proteger tu contraseña con un segundo factor.';
-  $('#start-mfa').hidden = state.user.hasTotp;
-  $('#disable-mfa-form').hidden = !state.user.hasTotp;
-  renderSessions();
-}
-
 async function refreshSecurity() {
-  const [me, sessions] = await Promise.all([api('/api/me'), api('/api/sessions')]);
-  state.user = me.user;
+  const sessions = await api('/api/sessions');
   state.sessions = sessions.sessions;
-  renderSecurity();
+  renderSessions();
 }
 
 $('#request-control').addEventListener('click', async () => {
@@ -296,46 +290,6 @@ $('#image-search').addEventListener('input', () => {
 });
 $('#refresh-admin').addEventListener('click', () => refreshAdmin().catch((error) => alert(error.message)));
 $('#refresh-security').addEventListener('click', () => refreshSecurity().catch((error) => alert(error.message)));
-$('#start-mfa').addEventListener('click', async () => {
-  try {
-    const enrollment = await api('/api/mfa/enroll/start', { method: 'POST' });
-    $('#mfa-qr').src = enrollment.qrDataUrl;
-    $('#mfa-secret').textContent = enrollment.secret;
-    $('#mfa-enrollment').hidden = false;
-    $('#recovery-codes').hidden = true;
-  } catch (error) { alert(error.message); }
-});
-$('#confirm-mfa-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const code = new FormData(event.currentTarget).get('code');
-  try {
-    const result = await api('/api/mfa/enroll/confirm', { method: 'POST', body: JSON.stringify({ code }) });
-    state.recoveryCodes = result.recoveryCodes;
-    state.user.hasTotp = true;
-    $('#mfa-enrollment').hidden = true;
-    $('#recovery-code-list').textContent = state.recoveryCodes.join('\n');
-    $('#recovery-codes').hidden = false;
-    event.currentTarget.reset();
-    await refreshSecurity();
-  } catch (error) { alert(error.message); }
-});
-$('#copy-recovery-codes').addEventListener('click', async () => {
-  await navigator.clipboard.writeText(state.recoveryCodes.join('\n')).catch(() => {});
-  $('#copy-recovery-codes').textContent = 'Copiados';
-});
-$('#disable-mfa-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (!confirm('¿Desactivar MFA para tu cuenta?')) return;
-  const body = Object.fromEntries(new FormData(event.currentTarget));
-  try {
-    await api('/api/mfa/disable', { method: 'POST', body: JSON.stringify(body) });
-    state.user.hasTotp = false;
-    state.recoveryCodes = [];
-    $('#recovery-codes').hidden = true;
-    event.currentTarget.reset();
-    await refreshSecurity();
-  } catch (error) { alert(error.message); }
-});
 $('#revoke-other-sessions').addEventListener('click', async () => {
   if (!confirm('¿Cerrar todas las demás sesiones de tu cuenta?')) return;
   try { await api('/api/sessions/revoke-others', { method: 'POST' }); await refreshSecurity(); } catch (error) { alert(error.message); }
@@ -363,6 +317,7 @@ async function boot() {
   const me = await api('/api/me');
   state.user = me.user; state.control = me.control;
   $('#identity').textContent = state.user.username;
+  $('#identity-avatar').textContent = state.user.username.slice(0, 1).toUpperCase();
   if (state.user.role === 'admin') { $('#admin-nav').hidden = false; await refreshAdmin(); }
   renderControl();
   await Promise.all([refreshImages(), refreshApps()]);

@@ -1,7 +1,6 @@
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
-import { encryptSecret } from './security.js';
 
 const { Pool } = pg;
 export const pool = new Pool({
@@ -24,19 +23,12 @@ export async function initializeDatabase() {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
       enabled BOOLEAN NOT NULL DEFAULT TRUE,
-      totp_secret TEXT,
-      totp_secret_enc TEXT,
-      pending_totp_secret_enc TEXT,
-      pending_totp_expires_at TIMESTAMPTZ,
-      recovery_code_hashes TEXT[] NOT NULL DEFAULT '{}',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_enc TEXT;');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_secret_enc TEXT;');
-  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_totp_expires_at TIMESTAMPTZ;');
-  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hashes TEXT[] NOT NULL DEFAULT '{}';");
+  // Existing installations may retain unused MFA columns. Keeping them avoids
+  // a destructive schema migration; authentication no longer reads them.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS sessions (
       id UUID PRIMARY KEY,
@@ -87,29 +79,18 @@ export async function initializeDatabase() {
   await pool.query('CREATE INDEX IF NOT EXISTS audit_logs_created_at_idx ON audit_logs (created_at DESC);');
   await pool.query('CREATE INDEX IF NOT EXISTS media_files_created_at_idx ON media_files (created_at DESC);');
 
-  await seedUser(config.seed.adminUsername, config.seed.adminPassword, 'admin', config.seed.adminTotpSecret);
-  await seedUser(config.seed.operatorUsername, config.seed.operatorPassword, 'operator', null);
-  await migratePlaintextTotpSecrets();
+  await seedUser(config.seed.adminUsername, config.seed.adminPassword, 'admin');
+  await seedUser(config.seed.operatorUsername, config.seed.operatorPassword, 'operator');
 }
 
-async function seedUser(username, password, role, totpSecret) {
+async function seedUser(username, password, role) {
   const passwordHash = await bcrypt.hash(password, 12);
   await pool.query(
-    `INSERT INTO users (id, username, password_hash, role, totp_secret_enc)
-     VALUES (gen_random_uuid(), $1, $2, $3, $4)
+    `INSERT INTO users (id, username, password_hash, role)
+     VALUES (gen_random_uuid(), $1, $2, $3)
      ON CONFLICT (username) DO NOTHING`,
-    [username, passwordHash, role, encryptSecret(totpSecret)]
+    [username, passwordHash, role]
   );
-}
-
-async function migratePlaintextTotpSecrets() {
-  const result = await pool.query('SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret_enc IS NULL');
-  for (const user of result.rows) {
-    await pool.query(
-      'UPDATE users SET totp_secret_enc = $1, totp_secret = NULL, updated_at = NOW() WHERE id = $2',
-      [encryptSecret(user.totp_secret), user.id]
-    );
-  }
 }
 
 export async function closeDatabase() {

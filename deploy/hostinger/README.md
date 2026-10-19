@@ -61,9 +61,15 @@ nginx -t
 systemctl reload nginx
 ```
 
-Abrí `https://panel.tudominio.com`, iniciá sesión y cambiá las contraseñas bootstrap desde la administración. Activá MFA para el admin.
+Abrí `https://panel.tudominio.com`, ingresá con usuario y contraseña y cambiá las contraseñas bootstrap desde **Tu equipo**.
 
-El panel ofrece **WhatsApp 1** y **WhatsApp 2**. La cuenta existente permanece en WhatsApp 1; al abrir WhatsApp 2 por primera vez, escaneá el QR de la segunda cuenta. Cada una usa su propio perfil y volumen persistente, aunque ambas salen por la misma IP de la VPS.
+El panel ofrece **WhatsApp** y **WhatsApp Publi**. Al abrir WhatsApp Publi por primera vez, escaneá el QR de la segunda cuenta. Cada una usa su propio perfil y volumen persistente, aunque ambas salen por la misma IP de la VPS. El cambio de nombre conserva el volumen existente y la cuenta vinculada.
+
+Al actualizar desde una versión con 2FA, las cuentas existentes pasan a ingresar con su contraseña habitual. No se requiere ejecutar SQL ni modificar el `.env`. Para esta actualización de interfaz y acceso basta con reconstruir `portal`; no hace falta reiniciar el escritorio:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.hostinger.yml up -d --build --no-deps portal
+```
 
 ## Importar fotos organizadas y el PDF de textos
 
