@@ -3,6 +3,7 @@ import RFB from '/vendor/novnc/core/rfb.js';
 const canvas = document.querySelector('#remote-canvas');
 const overlay = document.querySelector('#remote-overlay');
 const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+const workspace = new URLSearchParams(location.search).get('workspace') || 'main';
 let rfb = null;
 let reconnectTimer = null;
 
@@ -15,7 +16,7 @@ function connectRemote() {
   overlay.hidden = false;
   overlay.textContent = 'Conectando al escritorio…';
 
-  const connection = new RFB(canvas, `${protocol}://${location.host}/remote/ws`, { shared: true, credentials: { password: '' } });
+  const connection = new RFB(canvas, `${protocol}://${location.host}/remote/ws?workspace=${encodeURIComponent(workspace)}`, { shared: true, credentials: { password: '' } });
   rfb = connection;
   connection.scaleViewport = true;
   connection.resizeSession = false;
@@ -37,7 +38,8 @@ function connectRemote() {
 
 async function applyControl() {
   try {
-    const response = await fetch('/api/control');
+    const response = await fetch(`/api/control?workspace=${encodeURIComponent(workspace)}`);
+    if (response.status === 401 || response.status === 403) { window.top.location.assign('/login'); return; }
     const state = await response.json();
     if (rfb) rfb.viewOnly = !state.canControl;
     if (!state.canControl && !overlay.hidden) overlay.textContent = state.controllerUsername ? `${state.controllerUsername} tiene el control. Estás observando.` : 'Modo observación. Tomá el control desde el panel.';

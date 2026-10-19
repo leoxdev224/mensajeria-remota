@@ -96,13 +96,13 @@ test('local MVP integration', async (context) => {
 
   try {
     adminCookie = await login(credentials.admin, 'admin');
-    operatorCookie = await login(credentials.operator, 'operator');
+    operatorCookie = await login(credentials.operator, 'cashier');
 
     await context.test('roles are enforced server-side', async () => {
       const adminMe = await expectStatus('/api/me', 200, { cookie: adminCookie });
       const operatorMe = await expectStatus('/api/me', 200, { cookie: operatorCookie });
       assert.equal(adminMe.payload.user.role, 'admin');
-      assert.equal(operatorMe.payload.user.role, 'operator');
+      assert.equal(operatorMe.payload.user.role, 'cashier');
       const users = await expectStatus('/api/admin/users', 200, { cookie: adminCookie });
       assert.ok(users.payload.users.some((user) => user.username === credentials.operator.username));
       await expectStatus('/api/admin/users', 403, { cookie: operatorCookie });
@@ -116,7 +116,13 @@ test('local MVP integration', async (context) => {
     });
 
     await context.test('active sessions can be inspected and revoked', async () => {
-      const disposableCookie = await login(credentials.operator, 'operator');
+      const disposableCookie = await login(credentials.operator, 'cashier');
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: adminCookie });
+      await expectStatus('/api/control/request', 200, { method: 'POST', cookie: operatorCookie });
+      const otherAccess = await expectStatus('/api/control', 200, { cookie: disposableCookie });
+      assert.equal(otherAccess.payload.canControl, false, 'A second session of the same cashier must not inherit control');
+      await expectStatus('/api/control/request', 409, { method: 'POST', cookie: disposableCookie });
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: operatorCookie });
       const disposableSessions = await expectStatus('/api/sessions', 200, { cookie: disposableCookie });
       const disposableSession = disposableSessions.payload.sessions.find((session) => session.current);
       assert.ok(disposableSession?.id);
@@ -127,7 +133,7 @@ test('local MVP integration', async (context) => {
       });
       await expectStatus('/api/me', 401, { cookie: disposableCookie });
 
-      const replacementCookie = await login(credentials.operator, 'operator');
+      const replacementCookie = await login(credentials.operator, 'cashier');
       const revoked = await expectStatus('/api/sessions/revoke-others', 200, {
         method: 'POST',
         cookie: replacementCookie
@@ -178,10 +184,41 @@ test('local MVP integration', async (context) => {
       });
 
       const content = await expectStatus(`/api/images/${uploadedImageId}/content`, 200, { cookie: operatorCookie });
-      assert.equal(content.response.headers.get('content-type'), 'image/png');
+      assert.equal(content.response.headers.get('content-type'), 'image/webp');
       await expectStatus(`/api/images/${uploadedImageId}`, 403, { method: 'DELETE', cookie: operatorCookie });
       await expectStatus(`/api/images/${uploadedImageId}`, 204, { method: 'DELETE', cookie: adminCookie });
       uploadedImageId = null;
+    });
+
+    await context.test('cashiers can answer WhatsApp Publi and access Textos; publicist is not a role', async () => {
+      const { payload } = await expectStatus('/api/me', 200, { cookie: operatorCookie });
+      assert.deepEqual(Object.keys(payload.user.services), ['whatsapp', 'telegram', 'textos', 'whatsapp2']);
+      assert.equal(payload.user.canManageMedia, false);
+      await expectStatus('/remote', 200, { cookie: operatorCookie });
+      await expectStatus('/api/images', 200, { cookie: operatorCookie });
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: adminCookie });
+      await expectStatus('/api/control/request', 200, { method: 'POST', cookie: operatorCookie });
+      const active = await expectStatus('/api/apps/whatsapp2/activate', 200, { method: 'POST', cookie: operatorCookie });
+      assert.equal(active.payload.active, 'whatsapp2');
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: operatorCookie });
+      await expectStatus('/remote?workspace=unknown', 403, { cookie: operatorCookie });
+      await expectStatus('/api/images/not-a-uuid/content', 400, { cookie: operatorCookie });
+      await expectStatus('/api/admin/users', 400, { method: 'POST', cookie: adminCookie, body: { username: 'obsolete-role-test', password: 'test-password-long-enough', role: 'publicist' } });
+    });
+
+    await context.test('uppercase UUID cannot bypass self-protection and long passwords are rejected', async () => {
+      const { payload } = await expectStatus('/api/me', 200, { cookie: adminCookie });
+      await expectStatus(`/api/admin/users/${payload.user.id.toUpperCase()}`, 400, { method: 'PATCH', cookie: adminCookie, body: { enabled: false } });
+      await expectStatus('/api/admin/users', 400, { method: 'POST', cookie: adminCookie, body: { username: 'long-password-test', password: 'x'.repeat(73), role: 'cashier' } });
+      await expectStatus('/api/login', 401, { method: 'POST', body: { username: { invalid: true }, password: [] } });
+      await expectStatus(`/api/admin/users/${payload.user.id}`, 204, { method: 'PATCH', cookie: adminCookie, body: { enabled: true } });
+      await expectStatus('/api/admin/users', 409, { method: 'POST', cookie: adminCookie, body: { username: credentials.admin.username, password: 'duplicate-test-password-long-enough', role: 'admin' } });
+    });
+
+    await context.test('a PNG signature alone is not accepted as an image', async () => {
+      const form = new FormData();
+      form.append('image', new Blob([onePixelPng.subarray(0, 8)], { type: 'image/png' }), 'invalid.png');
+      await expectStatus('/api/images', 400, { method: 'POST', cookie: operatorCookie, body: form });
     });
   } finally {
     if (adminCookie) {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import proxyaddr from 'proxy-addr';
 import { pool } from './db.js';
 import { config } from './config.js';
 
@@ -13,14 +14,15 @@ export function parseCookies(header = '') {
   return Object.fromEntries(
     header.split(';').map((part) => {
       const index = part.indexOf('=');
-      return index < 0 ? [] : [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())];
+      if (index < 0) return [];
+      try { return [part.slice(0, index).trim(), decodeURIComponent(part.slice(index + 1).trim())]; } catch { return []; }
     }).filter((entry) => entry.length === 2)
   );
 }
 
 export function getClientIp(request) {
-  const forwarded = request.headers['x-forwarded-for'];
-  return typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : request.socket?.remoteAddress || 'unknown';
+  if (!request.socket?.remoteAddress) return 'unknown';
+  return proxyaddr(request, (_address, hop) => hop < config.trustedProxyHops);
 }
 
 export function hashIp(request) {
@@ -119,5 +121,10 @@ export function requireSameOrigin(request, response, next) {
   const expected = `${protocol}://${request.headers.host}`;
   if (origin !== expected) return response.status(403).json({ error: 'Origen de solicitud no permitido.' });
   return next();
+}
+
+export function sameOrigin(request) {
+  const protocol = request.headers['x-forwarded-proto'] || (config.cookieSecure ? 'https' : 'http');
+  return ['http', 'https'].includes(protocol) && request.headers.origin === `${protocol}://${request.headers.host}`;
 }
 

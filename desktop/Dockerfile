@@ -1,4 +1,4 @@
-FROM debian:12.7-slim
+FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     DISPLAY=:1 \

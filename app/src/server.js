@@ -1,14 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import multer from 'multer';
-import { WebSocket, WebSocketServer } from 'ws';
 import { config } from './config.js';
-import { initializeDatabase, pool, closeDatabase } from './db.js';
+import { pool, closeDatabase } from './db.js';
 import {
   authenticateRequest,
   clearSessionCookie,
@@ -19,19 +16,23 @@ import {
   requirePageAuth,
   requireRole,
   requireSameOrigin,
+  sameOrigin,
   setSessionCookie
 } from './auth.js';
 import { audit } from './audit.js';
+import { ROLES, SERVICES, canAccessWorkspace, defaultWorkspace, allowedServices, normalizeUuid, validPassword } from './access.js';
+import { allowLogin, clearAccountAttempts } from './throttle.js';
+import { RemoteGateway } from './remote-gateway.js';
+import { mediaDirectoryFor, libraryUsage, limitUploads, upload, saveImage, deleteImage, recoverMedia, cleanupStaging } from './media.js';
 
 const app = express();
 const server = http.createServer(app);
-const wsServer = new WebSocketServer({ noServer: true, clientTracking: false });
-const mediaDirectory = '/data/media';
 const publicDirectory = path.resolve('/opt/portal/public');
-const loginAttempts = new Map();
-let controlCache = { expires: 0, controllerId: null, expiresAt: null, username: null };
 
-app.set('trust proxy', 1);
+app.set('trust proxy', config.trustedProxyHops);
+server.headersTimeout = 15000;
+server.requestTimeout = 30000;
+server.maxHeadersCount = 60;
 app.disable('x-powered-by');
 app.use((request, response, next) => {
   response.set({
@@ -43,34 +44,44 @@ app.use((request, response, next) => {
   if (config.cookieSecure) response.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '16kb', strict: true }));
+app.param('id', (request, response, next, value) => {
+  const id = normalizeUuid(value);
+  if (!id) return response.status(400).json({ error: 'Identificador no válido.' });
+  request.params.id = id; next();
+});
+function workspaceFor(request) {
+  const workspace = request.query.workspace || defaultWorkspace(request.user.role);
+  if (typeof workspace !== 'string' || !canAccessWorkspace(request.user.role, workspace)) {
+    const error = new Error('No tenés acceso a este espacio.'); error.status = 403; throw error;
+  }
+  return workspace;
+}
+const desktopFor = () => config.desktop;
+const gateway = new RemoteGateway(server, {
+  desktopFor, sameOrigin,
+  canInput: async (user, workspace) => {
+    const { rows: [row] } = await pool.query(
+      `SELECT u.role FROM workspace_locks l JOIN sessions s ON s.id=l.controller_session_id JOIN users u ON u.id=s.user_id
+       WHERE l.workspace=$1 AND l.controller_session_id=$2 AND l.expires_at>NOW()
+         AND s.revoked_at IS NULL AND s.expires_at>NOW() AND u.enabled=TRUE`, [workspace, user.sessionId]);
+    return !!row && canAccessWorkspace(row.role, workspace);
+  },
+  auditView: (request, workspace) => audit(request, 'remote_view_started', { target: workspace })
+});
 
 function asyncRoute(handler) {
   return (request, response, next) => Promise.resolve(handler(request, response, next)).catch(next);
 }
 
 function safeUser(user) {
-  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled };
+  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, services: allowedServices(user.role), workspace: defaultWorkspace(user.role), canManageMedia: user.role === 'admin' };
 }
 
 function validateUsername(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9_.-]{3,64}$/.test(value);
 }
 
-function validPassword(value) {
-  return typeof value === 'string' && value.length >= 12 && value.length <= 256;
-}
-
-function isAllowedImage(buffer, mimeType) {
-  const bytes = buffer.subarray(0, 12);
-  const png = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  const jpg = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-  const gif = bytes.length >= 6 && (bytes.subarray(0, 6).toString() === 'GIF87a' || bytes.subarray(0, 6).toString() === 'GIF89a');
-  const webp = bytes.length >= 12 && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP';
-  return (mimeType === 'image/png' && png) || (mimeType === 'image/jpeg' && jpg) || (mimeType === 'image/gif' && gif) || (mimeType === 'image/webp' && webp);
-}
-
-const extensionFor = (mimeType) => ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' }[mimeType]);
 function normalizeTags(value) {
   const source = Array.isArray(value) ? value : String(value || '').split(',');
   const tags = [...new Set(source.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean))];
@@ -78,53 +89,32 @@ function normalizeTags(value) {
   return tags;
 }
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: async (_request, _file, done) => {
-      try { await fs.mkdir(mediaDirectory, { recursive: true }); done(null, mediaDirectory); } catch (error) { done(error); }
-    },
-    filename: (_request, file, done) => done(null, `${crypto.randomUUID()}${extensionFor(file.mimetype) || '.bin'}`)
-  }),
-  limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 },
-  fileFilter: (_request, file, done) => done(null, Boolean(extensionFor(file.mimetype)))
-});
-
-async function controlState(userId = null) {
-  const result = await pool.query(
-    `SELECT l.controller_user_id, l.expires_at, u.username
-     FROM control_locks l LEFT JOIN users u ON u.id = l.controller_user_id
-     WHERE l.singleton = TRUE`
-  );
-  const row = result.rows[0];
-  const active = row?.controller_user_id && row.expires_at && new Date(row.expires_at) > new Date();
-  return {
-    controllerUserId: active ? row.controller_user_id : null,
-    controllerUsername: active ? row.username : null,
-    expiresAt: active ? row.expires_at : null,
-    canControl: Boolean(active && userId && row.controller_user_id === userId)
-  };
+async function beginAdminMutation(client, user) {
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('admin-user-mutations'))");
+  const { rows: [actor] } = await client.query(
+    `SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id
+     WHERE u.id=$1 AND u.role='admin' AND u.enabled=TRUE AND s.id=$2
+     AND s.revoked_at IS NULL AND s.expires_at>NOW()`, [user.id, user.sessionId]);
+  if (!actor) { const error = new Error('Acceso administrativo revocado.'); error.status = 403; throw error; }
 }
 
-async function refreshControlCache() {
-  if (Date.now() < controlCache.expires) return controlCache;
-  const state = await controlState();
-  controlCache = {
-    expires: Date.now() + 250,
-    controllerId: state.controllerUserId,
-    expiresAt: state.expiresAt,
-    username: state.controllerUsername
-  };
-  return controlCache;
+async function controlState(user, workspace) {
+  const { rows: [row] } = await pool.query(
+    `SELECT l.controller_user_id, l.controller_session_id, l.expires_at, u.username
+     FROM workspace_locks l LEFT JOIN users u ON u.id=l.controller_user_id
+     LEFT JOIN sessions s ON s.id=l.controller_session_id
+     WHERE l.workspace=$1 AND (l.controller_session_id IS NULL OR (s.revoked_at IS NULL AND s.expires_at>NOW() AND u.enabled=TRUE))`, [workspace]);
+  const active = row?.controller_session_id && row.expires_at && new Date(row.expires_at)>new Date();
+  return { workspace, controllerUserId: active ? row.controller_user_id : null, controllerUsername: active ? row.username : null,
+    expiresAt: active ? row.expires_at : null, canControl: !!(active && row.controller_session_id === user.sessionId) };
 }
 
-function invalidateControlCache() {
-  controlCache.expires = 0;
-}
-
-async function desktopControl(pathname, method = 'GET') {
-  const response = await fetch(`http://${config.desktop.host}:${config.desktop.controlPort}${pathname}`, {
+async function desktopControl(workspace, pathname, method = 'GET') {
+  const target = desktopFor(workspace);
+  const response = await fetch(`http://${target.host}:${target.controlPort}${pathname}`, {
     method,
-    headers: { Authorization: `Bearer ${config.desktop.controlToken}` },
+    headers: { Authorization: `Bearer ${target.controlToken}` },
     signal: AbortSignal.timeout(4_000)
   });
   const payload = await response.json().catch(() => ({}));
@@ -143,27 +133,30 @@ app.get('/', asyncRoute(async (request, response) => {
 }));
 app.get('/login', (_request, response) => response.sendFile(path.join(publicDirectory, 'login.html')));
 app.get('/app', requirePageAuth, (_request, response) => response.sendFile(path.join(publicDirectory, 'app.html')));
-app.get('/remote', requirePageAuth, (_request, response) => response.sendFile(path.join(publicDirectory, 'remote.html')));
+app.get('/remote', requirePageAuth, (request, response, next) => {
+  try { workspaceFor(request); response.sendFile(path.join(publicDirectory, 'remote.html')); } catch (error) { next(error); }
+});
 app.use('/assets', express.static(path.join(publicDirectory, 'assets'), { maxAge: 0 }));
 app.use('/vendor/novnc', requireAuth(), express.static(path.join('/opt/portal/node_modules/@novnc/novnc'), { maxAge: '1h' }));
 
 app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) => {
   const { username, password } = request.body || {};
-  const attemptKey = `${getClientIp(request)}:${String(username || '').toLowerCase()}`;
-  const attempt = loginAttempts.get(attemptKey);
-  if (attempt && attempt.until > Date.now()) return response.status(429).json({ error: 'Demasiados intentos. Probá nuevamente en unos minutos.' });
-
+  if (!validateUsername(username) || typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 72) {
+    return response.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+  }
+  if (!await allowLogin(getClientIp(request), username)) {
+    response.set('Retry-After', '900');
+    return response.status(429).json({ error: 'Demasiados intentos. Probá nuevamente en unos minutos.' });
+  }
   const result = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
   const user = result.rows[0];
   const passwordOk = user && user.enabled && await bcrypt.compare(String(password || ''), user.password_hash);
   if (!passwordOk) {
-    const failures = (attempt?.failures || 0) + 1;
-    loginAttempts.set(attemptKey, { failures, until: failures >= 5 ? Date.now() + 15 * 60_000 : 0 });
     await audit(request, 'login_failed', { target: typeof username === 'string' ? username.slice(0, 64) : null });
     return response.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
   }
 
-  loginAttempts.delete(attemptKey);
+  await clearAccountAttempts(username);
   const sessionId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + config.sessionTtlHours * 3_600_000);
   await pool.query(
@@ -178,13 +171,14 @@ app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) =
 
 app.post('/api/logout', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
   await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE id = $1', [request.user.sessionId]);
+  gateway.revokeSession(request.user.sessionId);
   clearSessionCookie(response);
   await audit(request, 'logout');
   response.status(204).end();
 }));
 
 app.get('/api/me', requireAuth(), asyncRoute(async (request, response) => {
-  response.json({ user: safeUser(request.user), control: await controlState(request.user.id) });
+  response.json({ user: safeUser(request.user), control: await controlState(request.user, workspaceFor(request)) });
 }));
 
 app.get('/api/sessions', requireAuth(), asyncRoute(async (request, response) => {
@@ -211,6 +205,7 @@ app.delete('/api/sessions/:id', requireAuth(), requireSameOrigin, asyncRoute(asy
     [request.params.id, request.user.id]
   );
   if (!result.rowCount) return response.status(404).json({ error: 'Sesión no encontrada.' });
+  gateway.revokeSession(request.params.id);
   await audit(request, 'session_revoked', { target: request.params.id });
   response.status(204).end();
 }));
@@ -220,169 +215,121 @@ app.post('/api/sessions/revoke-others', requireAuth(), requireSameOrigin, asyncR
     'UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > NOW()',
     [request.user.id, request.user.sessionId]
   );
+  gateway.revokeOtherSessions(request.user.id, request.user.sessionId);
   await audit(request, 'other_sessions_revoked', { details: { count: result.rowCount } });
   response.json({ revoked: result.rowCount });
 }));
 
 app.get('/api/control', requireAuth(), asyncRoute(async (request, response) => {
-  response.json(await controlState(request.user.id));
+  response.json(await controlState(request.user, workspaceFor(request)));
 }));
-
 app.post('/api/control/request', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const workspace = workspaceFor(request);
   const result = await pool.query(
-    `UPDATE control_locks
-     SET controller_user_id = $1,
-         expires_at = NOW() + ($2::text || ' seconds')::interval,
-         updated_at = NOW()
-     WHERE singleton = TRUE
-       AND (controller_user_id IS NULL OR expires_at IS NULL OR expires_at <= NOW() OR controller_user_id = $1)
-     RETURNING controller_user_id`,
-    [request.user.id, config.controlTtlSeconds]
-  );
-  invalidateControlCache();
-  if (!result.rowCount) return response.status(409).json({ error: 'Otra persona ya tiene el control.', control: await controlState(request.user.id) });
-  await audit(request, 'remote_control_acquired');
-  response.json(await controlState(request.user.id));
+    `UPDATE workspace_locks l SET controller_user_id=$1, controller_session_id=$2,
+       expires_at=NOW()+$3*INTERVAL '1 second', updated_at=NOW()
+     WHERE workspace=$4 AND (controller_session_id IS NULL OR expires_at<=NOW() OR controller_session_id=$2
+       OR NOT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=l.controller_session_id AND s.revoked_at IS NULL AND s.expires_at>NOW() AND u.enabled=TRUE))
+     RETURNING workspace`, [request.user.id, request.user.sessionId, config.controlTtlSeconds, workspace]);
+  if (!result.rowCount) return response.status(409).json({ error: 'Otra persona ya tiene el control.' });
+  await audit(request, 'remote_control_acquired', { target: workspace });
+  response.json(await controlState(request.user, workspace));
 }));
-
 app.post('/api/control/takeover', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
-  await pool.query(
-    `UPDATE control_locks SET controller_user_id = $1, expires_at = NOW() + ($2::text || ' seconds')::interval, updated_at = NOW() WHERE singleton = TRUE`,
-    [request.user.id, config.controlTtlSeconds]
-  );
-  invalidateControlCache();
-  await audit(request, 'remote_control_taken_over');
-  response.json(await controlState(request.user.id));
+  const workspace = workspaceFor(request);
+  await pool.query("UPDATE workspace_locks SET controller_user_id=$1, controller_session_id=$2, expires_at=NOW()+$3*INTERVAL '1 second', updated_at=NOW() WHERE workspace=$4", [request.user.id, request.user.sessionId, config.controlTtlSeconds, workspace]);
+  await audit(request, 'remote_control_taken_over', { target: workspace });
+  response.json(await controlState(request.user, workspace));
 }));
-
 app.post('/api/control/heartbeat', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  const result = await pool.query(
-    `UPDATE control_locks SET expires_at = NOW() + ($2::text || ' seconds')::interval, updated_at = NOW()
-     WHERE singleton = TRUE AND controller_user_id = $1 AND expires_at > NOW()`,
-    [request.user.id, config.controlTtlSeconds]
-  );
-  invalidateControlCache();
-  response.json({ canControl: Boolean(result.rowCount) });
+  const result = await pool.query("UPDATE workspace_locks SET expires_at=NOW()+$1*INTERVAL '1 second', updated_at=NOW() WHERE workspace=$2 AND controller_session_id=$3 AND expires_at>NOW()", [config.controlTtlSeconds, workspaceFor(request), request.user.sessionId]);
+  response.json({ canControl: !!result.rowCount });
 }));
-
 app.post('/api/control/release', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  const result = await pool.query(
-    `UPDATE control_locks SET controller_user_id = NULL, expires_at = NULL, updated_at = NOW()
-     WHERE singleton = TRUE AND (controller_user_id = $1 OR $2 = 'admin')`,
-    [request.user.id, request.user.role]
-  );
-  invalidateControlCache();
-  if (result.rowCount) await audit(request, 'remote_control_released');
-  response.json(await controlState(request.user.id));
+  const workspace = workspaceFor(request);
+  await pool.query("UPDATE workspace_locks SET controller_user_id=NULL, controller_session_id=NULL, expires_at=NULL WHERE workspace=$1 AND (controller_session_id=$2 OR $3='admin')", [workspace, request.user.sessionId, request.user.role]);
+  await audit(request, 'remote_control_released', { target: workspace });
+  response.json(await controlState(request.user, workspace));
 }));
-
-app.get('/api/apps', requireAuth(), asyncRoute(async (_request, response) => {
-  try {
-    response.json(await desktopControl('/status'));
-  } catch {
-    response.status(503).json({ error: 'El selector de aplicaciones todavía no está disponible.' });
-  }
+app.get('/api/apps', requireAuth(), asyncRoute(async (request, response) => {
+  const workspace = workspaceFor(request);
+  try { response.json({ ...await desktopControl(workspace, '/status'), workspace }); }
+  catch { response.status(503).json({ error: 'El espacio todavía se está iniciando.' }); }
 }));
-
 app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  if (!['whatsapp', 'whatsapp2', 'telegram', 'textos'].includes(request.params.service)) {
-    return response.status(404).json({ error: 'Aplicación no disponible.' });
-  }
-  const control = await controlState(request.user.id);
-  if (!control.canControl) return response.status(409).json({ error: 'Tomá el control antes de cambiar de aplicación.' });
+  const service = SERVICES[request.params.service];
+  if (!service || !canAccessWorkspace(request.user.role, service.workspace)) return response.status(403).json({ error: 'Aplicación no permitida.' });
+  const control = await controlState(request.user, service.workspace);
+  if (!control.canControl) return response.status(409).json({ error: 'Empezá a usar este espacio antes de cambiar de aplicación.' });
   try {
-    const result = await desktopControl(`/activate/${request.params.service}`, 'POST');
+    const result = await desktopControl(service.workspace, `/activate/${request.params.service}`, 'POST');
     await audit(request, 'remote_app_activated', { target: request.params.service });
     response.json(result);
-  } catch {
-    response.status(503).json({ error: 'La aplicación remota todavía se está iniciando.' });
-  }
+  } catch { response.status(503).json({ error: 'La aplicación todavía se está iniciando.' }); }
 }));
 
 app.get('/api/images', requireAuth(), asyncRoute(async (request, response) => {
+  const workspace = workspaceFor(request);
   const search = String(request.query.q || '').trim().slice(0, 80);
   const [result, usageResult] = await Promise.all([
     pool.query(
       `SELECT m.id, m.original_name, m.stored_name, m.mime_type, m.bytes, m.tags, m.created_at, u.username AS uploaded_by
        FROM media_files m JOIN users u ON u.id = m.uploaded_by
-       WHERE $1 = '' OR m.original_name ILIKE '%' || $1 || '%' OR array_to_string(m.tags, ',') ILIKE '%' || $1 || '%'
+       WHERE m.workspace=$2 AND ($1 = '' OR m.original_name ILIKE '%' || $1 || '%' OR array_to_string(m.tags, ',') ILIKE '%' || $1 || '%')
        ORDER BY m.created_at DESC LIMIT 500`,
-      [search]
+      [search, workspace]
     ),
-    pool.query('SELECT count(*)::int AS count, COALESCE(sum(bytes), 0)::bigint AS bytes FROM media_files')
+    libraryUsage(mediaDirectoryFor(workspace))
   ]);
   response.json({
     images: result.rows,
     usage: {
-      count: usageResult.rows[0].count,
-      bytes: Number(usageResult.rows[0].bytes),
+      count: usageResult.count,
+      bytes: usageResult.bytes,
       maxFiles: config.maxMediaFiles,
       maxBytes: config.mediaQuotaMb * 1024 * 1024
     }
   });
 }));
 
-app.post('/api/images', requireAuth(), requireSameOrigin, (request, response, next) => {
-  upload.single('image')(request, response, (error) => {
-    if (error) return response.status(400).json({ error: error.code === 'LIMIT_FILE_SIZE' ? `La imagen supera el máximo de ${config.maxUploadMb} MB.` : 'No se pudo recibir la imagen.' });
+app.post('/api/images', requireAuth(), requireSameOrigin, (request, _response, next) => {
+  try { workspaceFor(request); next(); } catch (error) { next(error); }
+}, limitUploads, (request, response, next) => {
+  upload.single('image')(request, response, error => {
+    if (error) { response.locals.releaseUpload?.(); return response.status(400).json({ error: 'Imagen inválida o demasiado grande.' }); }
+    response.locals.beginUploadProcessing?.();
     next();
   });
 }, asyncRoute(async (request, response) => {
-  if (!request.file) return response.status(400).json({ error: 'Seleccioná una imagen PNG, JPG, GIF o WebP.' });
-  const uploadPath = path.join(mediaDirectory, request.file.filename);
-  const tags = normalizeTags(request.body?.tags);
-  if (!tags) {
-    await fs.unlink(uploadPath).catch(() => {});
-    return response.status(400).json({ error: 'Usá hasta 10 etiquetas con letras, números, guion o guion bajo.' });
-  }
-  const fileBytes = await fs.readFile(uploadPath);
-  if (!isAllowedImage(fileBytes, request.file.mimetype)) {
-    await fs.unlink(uploadPath).catch(() => {});
-    return response.status(400).json({ error: 'El contenido del archivo no coincide con una imagen permitida.' });
-  }
-  const id = crypto.randomUUID();
-  const originalName = path.basename(request.file.originalname).slice(0, 255);
-  const usage = await pool.query('SELECT count(*)::int AS count, COALESCE(sum(bytes), 0)::bigint AS bytes FROM media_files');
-  if (usage.rows[0].count >= config.maxMediaFiles || Number(usage.rows[0].bytes) + request.file.size > config.mediaQuotaMb * 1024 * 1024) {
-    await fs.unlink(uploadPath).catch(() => {});
-    return response.status(409).json({ error: 'La biblioteca alcanzó su límite de almacenamiento.' });
-  }
   try {
-    await pool.query(
-      `INSERT INTO media_files (id, original_name, stored_name, mime_type, bytes, tags, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, originalName, request.file.filename, request.file.mimetype, request.file.size, tags, request.user.id]
-    );
-  } catch (error) {
-    await fs.unlink(uploadPath).catch(() => {});
-    throw error;
-  }
-  await audit(request, 'image_uploaded', { target: id, details: { originalName } });
-  response.status(201).json({ id, originalName, storedName: request.file.filename, tags, remotePath: `/shared/images/${request.file.filename}` });
+    if (!request.file) return response.status(400).json({ error: 'Seleccioná una imagen PNG, JPG, GIF o WebP.' });
+    if (request.aborted || response.destroyed) { await fs.unlink(request.file.path).catch(() => {}); return; }
+    const tags = normalizeTags(request.body?.tags);
+    if (!tags) { await fs.unlink(request.file.path).catch(() => {}); return response.status(400).json({ error: 'Etiquetas no válidas.' }); }
+    const image = await saveImage(request, workspaceFor(request), tags);
+    await audit(request, 'image_uploaded', { target: image.id });
+    response.status(201).json(image);
+  } finally { response.locals.releaseUpload?.(); }
 }));
-
 app.patch('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
   const tags = normalizeTags(request.body?.tags);
   if (!tags) return response.status(400).json({ error: 'Etiquetas no válidas.' });
-  const result = await pool.query('UPDATE media_files SET tags = $1 WHERE id = $2 RETURNING id', [tags, request.params.id]);
+  const result = await pool.query('UPDATE media_files SET tags=$1 WHERE id=$2 AND workspace=$3 RETURNING id', [tags, request.params.id, workspaceFor(request)]);
   if (!result.rowCount) return response.status(404).json({ error: 'Imagen no encontrada.' });
   await audit(request, 'image_tags_updated', { target: request.params.id, details: { tags } });
   response.status(204).end();
 }));
-
 app.get('/api/images/:id/content', requireAuth(), asyncRoute(async (request, response) => {
-  const result = await pool.query('SELECT original_name, stored_name, mime_type FROM media_files WHERE id = $1', [request.params.id]);
-  const image = result.rows[0];
-  if (!image) return response.status(404).json({ error: 'Imagen no encontrada.' });
-  response.type(image.mime_type).set('Content-Disposition', `inline; filename="${image.original_name.replace(/["\\]/g, '')}"`);
-  response.sendFile(path.join(mediaDirectory, image.stored_name));
+  const workspace = workspaceFor(request);
+  const { rows: [image] } = await pool.query('SELECT stored_name FROM media_files WHERE id=$1 AND workspace=$2', [request.params.id, workspace]);
+  if (!image || !/^[a-f0-9-]+\.(?:webp|png|jpg|gif)$/.test(image.stored_name)) return response.status(404).json({ error: 'Imagen no encontrada.' });
+  response.type(path.extname(image.stored_name)).set({ 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
+  response.sendFile(path.join(mediaDirectoryFor(workspace), image.stored_name));
 }));
-
 app.delete('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
-  const result = await pool.query('DELETE FROM media_files WHERE id = $1 RETURNING stored_name, original_name', [request.params.id]);
-  if (!result.rowCount) return response.status(404).json({ error: 'Imagen no encontrada.' });
-  await fs.unlink(path.join(mediaDirectory, result.rows[0].stored_name)).catch(() => {});
-  await audit(request, 'image_deleted', { target: request.params.id, details: { originalName: result.rows[0].original_name } });
+  const image = await deleteImage(request.params.id, workspaceFor(request));
+  if (!image) return response.status(404).json({ error: 'Imagen no encontrada.' });
+  await audit(request, 'image_deleted', { target: request.params.id });
   response.status(204).end();
 }));
 
@@ -393,20 +340,24 @@ app.get('/api/admin/users', requireAuth(), requireRole('admin'), asyncRoute(asyn
 
 app.post('/api/admin/users', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
   const { username, password, role } = request.body || {};
-  if (!validateUsername(username) || !validPassword(password) || !['admin', 'operator'].includes(role)) {
-    return response.status(400).json({ error: 'Revisá usuario, contraseña (mínimo 12 caracteres) y rol.' });
+  if (!validateUsername(username) || !validPassword(password) || !ROLES.includes(role)) {
+    return response.status(400).json({ error: 'Revisá usuario, contraseña (12+ caracteres y hasta 72 bytes) y rol.' });
   }
   const id = crypto.randomUUID();
   const passwordHash = await bcrypt.hash(password, 12);
+  const client = await pool.connect();
   try {
-    await pool.query(
+    await beginAdminMutation(client, request.user);
+    await client.query(
       'INSERT INTO users (id, username, password_hash, role) VALUES ($1, $2, $3, $4)',
       [id, username, passwordHash, role]
     );
+    await client.query('COMMIT');
   } catch (error) {
+    await client.query('ROLLBACK');
     if (error.code === '23505') return response.status(409).json({ error: 'Ese usuario ya existe.' });
     throw error;
-  }
+  } finally { client.release(); }
   await audit(request, 'user_created', { target: id, details: { username, role } });
   response.status(201).json({ id, username, role, enabled: true });
 }));
@@ -414,23 +365,30 @@ app.post('/api/admin/users', requireAuth(), requireRole('admin'), requireSameOri
 app.patch('/api/admin/users/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
   const { enabled, password, role } = request.body || {};
   if (typeof enabled !== 'undefined' && typeof enabled !== 'boolean') return response.status(400).json({ error: 'Estado no válido.' });
-  if (typeof password !== 'undefined' && !validPassword(password)) return response.status(400).json({ error: 'La contraseña debe tener al menos 12 caracteres.' });
-  if (typeof role !== 'undefined' && !['admin', 'operator'].includes(role)) return response.status(400).json({ error: 'Rol no válido.' });
-  if (request.params.id === request.user.id && (enabled === false || role === 'operator')) return response.status(400).json({ error: 'No podés desactivar ni degradar tu propia cuenta.' });
-  const current = await pool.query('SELECT id, username FROM users WHERE id = $1', [request.params.id]);
-  if (!current.rowCount) return response.status(404).json({ error: 'Usuario no encontrado.' });
-  const updates = [];
-  const values = [];
-  if (typeof enabled === 'boolean') { values.push(enabled); updates.push(`enabled = $${values.length}`); }
-  if (typeof role === 'string') { values.push(role); updates.push(`role = $${values.length}`); }
-  if (typeof password === 'string') { values.push(await bcrypt.hash(password, 12)); updates.push(`password_hash = $${values.length}`); }
-  if (!updates.length) return response.status(400).json({ error: 'No hay cambios para aplicar.' });
-  values.push(request.params.id);
-  await pool.query(`UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`, values);
-  if (enabled === false || typeof password === 'string') {
-    await pool.query('UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL', [request.params.id]);
-  }
-  await audit(request, 'user_updated', { target: request.params.id, details: { username: current.rows[0].username, enabled, role, passwordChanged: typeof password === 'string' } });
+  if (typeof password !== 'undefined' && !validPassword(password)) return response.status(400).json({ error: 'La contraseña debe tener 12+ caracteres y hasta 72 bytes UTF-8.' });
+  if (typeof role !== 'undefined' && !ROLES.includes(role)) return response.status(400).json({ error: 'Rol no válido.' });
+  if (request.params.id === request.user.id && (enabled === false || (role && role !== 'admin'))) return response.status(400).json({ error: 'No podés desactivar ni degradar tu propia cuenta.' });
+  if ([enabled, password, role].every(v => v === undefined)) return response.status(400).json({ error: 'No hay cambios para aplicar.' });
+  const passwordHash = password === undefined ? null : await bcrypt.hash(password, 12);
+  const client = await pool.connect();
+  try {
+    await beginAdminMutation(client, request.user);
+    const { rows: [current] } = await client.query('SELECT id, role, enabled FROM users WHERE id=$1 FOR UPDATE', [request.params.id]);
+    if (!current) { await client.query('ROLLBACK'); return response.status(404).json({ error: 'Usuario no encontrado.' }); }
+    if (current.role === 'admin' && current.enabled && (enabled === false || (role && role !== 'admin'))) {
+      const { rows: [admins] } = await client.query("SELECT count(*)::int AS count FROM users WHERE role='admin' AND enabled=TRUE");
+      if (admins.count <= 1) { await client.query('ROLLBACK'); return response.status(409).json({ error: 'Debe quedar al menos un administrador activo.' }); }
+    }
+    await client.query('UPDATE users SET enabled=COALESCE($1,enabled), role=COALESCE($2,role), password_hash=COALESCE($3,password_hash), updated_at=NOW() WHERE id=$4', [enabled ?? null, role ?? null, passwordHash, request.params.id]);
+    if (enabled === false || passwordHash || role) {
+      await client.query('UPDATE sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL', [request.params.id]);
+      await client.query('UPDATE workspace_locks SET controller_user_id=NULL, controller_session_id=NULL, expires_at=NULL WHERE controller_user_id=$1', [request.params.id]);
+    }
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+  if (enabled === false || passwordHash || role) gateway.revokeUser(request.params.id);
+  await audit(request, 'user_updated', { target: request.params.id, details: { enabled, role, passwordChanged: !!passwordHash } });
   response.status(204).end();
 }));
 
@@ -443,78 +401,30 @@ app.get('/api/admin/audit', requireAuth(), requireRole('admin'), asyncRoute(asyn
   response.json({ events: result.rows });
 }));
 
-server.on('upgrade', async (request, socket, head) => {
-  try {
-    const requestUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
-    if (requestUrl.pathname !== '/remote/ws') return socket.destroy();
-    const origin = request.headers.origin;
-    const protocol = request.headers['x-forwarded-proto'] || (config.cookieSecure ? 'https' : 'http');
-    if (!origin || origin !== `${protocol}://${request.headers.host}`) return socket.destroy();
-    const user = await authenticateRequest(request);
-    if (!user) return socket.destroy();
-    wsServer.handleUpgrade(request, socket, head, (websocket) => wsServer.emit('connection', websocket, request, user));
-  } catch {
-    socket.destroy();
-  }
-});
-
-wsServer.on('connection', (browserSocket, request, user) => {
-  const vncSocket = net.createConnection({ host: config.desktop.host, port: config.desktop.port });
-  let sessionTimer;
-  const close = () => {
-    if (sessionTimer) clearInterval(sessionTimer);
-    if (browserSocket.readyState === WebSocket.OPEN || browserSocket.readyState === WebSocket.CONNECTING) browserSocket.close();
-    vncSocket.destroy();
-  };
-  sessionTimer = setInterval(async () => {
-    const currentUser = await authenticateRequest(request).catch(() => null);
-    if (!currentUser) close();
-  }, 60_000);
-  request.user = user;
-  audit(request, 'remote_view_started').catch(() => {});
-  vncSocket.on('data', (data) => {
-    if (browserSocket.readyState === WebSocket.OPEN) browserSocket.send(data, { binary: true });
-  });
-  vncSocket.on('error', close);
-  vncSocket.on('close', close);
-  browserSocket.on('error', close);
-  browserSocket.on('close', close);
-  browserSocket.on('message', async (data, isBinary) => {
-    if (!isBinary || !Buffer.isBuffer(data)) return;
-    const type = data[0];
-    // RFB client messages 4/5/6/255 can create keyboard, pointer or clipboard input.
-    if ([4, 5, 6, 255].includes(type)) {
-      try {
-        const state = await refreshControlCache();
-        if (state.controllerId !== user.id || !state.expiresAt || new Date(state.expiresAt) <= new Date()) return;
-      } catch {
-        return;
-      }
-    }
-    if (!vncSocket.destroyed) vncSocket.write(data);
-  });
-});
-
 app.use((error, _request, response, _next) => {
-  console.error(error);
+  console.error('Request failed:', error.code || error.name);
   if (response.headersSent) return;
-  response.status(500).json({ error: 'Ocurrió un error inesperado.' });
+  const status = [400, 403, 409, 413, 429].includes(error.status) ? error.status : 500;
+  response.status(status).json({ error: status === 500 ? 'Ocurrió un error inesperado.' : error.message });
 });
 
 async function start() {
-  await initializeDatabase();
+  await recoverMedia();
   await runHousekeeping();
-  setInterval(() => runHousekeeping().catch((error) => console.error('Housekeeping failed', error)), 24 * 60 * 60_000).unref();
+  setInterval(() => runHousekeeping().catch((error) => console.error('Housekeeping failed', error)), 60_000).unref();
   server.listen(config.port, '0.0.0.0', () => console.log(`Portal listening on ${config.port}`));
 }
 
 async function runHousekeeping() {
+  await cleanupStaging();
   await pool.query("DELETE FROM sessions WHERE (expires_at < NOW() OR revoked_at IS NOT NULL) AND created_at < NOW() - INTERVAL '30 days'");
+  await pool.query('DELETE FROM login_throttles WHERE expires_at<NOW()');
   await pool.query("DELETE FROM audit_logs WHERE created_at < NOW() - ($1::text || ' days')::interval", [config.auditRetentionDays]);
 }
 
 async function shutdown(signal) {
   console.log(`Received ${signal}, stopping`);
+  gateway.close();
   server.close(async () => {
     await closeDatabase();
     process.exit(0);

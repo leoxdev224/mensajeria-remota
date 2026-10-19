@@ -12,7 +12,7 @@ Object.assign(process.env, {
   COOKIE_SECURE: 'false'
 });
 const { pool } = await import('../src/db.js');
-const { authenticateRequest, createSessionToken, requireRole, requireSameOrigin } = await import('../src/auth.js');
+const { authenticateRequest, createSessionToken, requireRole, requireSameOrigin, getClientIp } = await import('../src/auth.js');
 const user = { id: 'user-id', username: 'admin', role: 'admin', enabled: true };
 afterEach(() => mock.restoreAll());
 after(() => pool.end());
@@ -55,4 +55,11 @@ test('write requests must originate from the portal', () => {
   assert.equal(advanced, false);
   requireSameOrigin({ headers: { host: 'panel.test', origin: 'https://panel.test', 'x-forwarded-proto': 'https' } }, response, () => { advanced = true; });
   assert.equal(advanced, true);
+});
+
+test('client-injected leftmost IP does not override the trusted proxy hop', () => {
+  const request = { socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '198.51.100.22, 203.0.113.5' } };
+  assert.equal(getClientIp(request), '203.0.113.5');
+  request.headers['x-forwarded-for'] = '198.51.100.99, 203.0.113.5';
+  assert.equal(getClientIp(request), '203.0.113.5');
 });

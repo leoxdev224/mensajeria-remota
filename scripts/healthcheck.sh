@@ -2,7 +2,7 @@
 set -eu
 
 base_url="${HEALTHCHECK_URL:-http://127.0.0.1:8080}"
-required_services="${HEALTHCHECK_SERVICES:-caddy db desktop portal}"
+required_services="${HEALTHCHECK_SERVICES:-db desktop portal}"
 running_services="$(docker compose ps --status running --services)"
 
 for service in $required_services; do

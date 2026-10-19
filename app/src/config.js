@@ -24,18 +24,20 @@ export const config = Object.freeze({
     password: required('DB_PASSWORD', 12)
   },
   jwtSecret: required('JWT_SECRET', 32),
+  trustedProxyHops: number('TRUST_PROXY_HOPS', 1, 0, 2),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionTtlHours: number('SESSION_TTL_HOURS', 8, 1, 24),
   controlTtlSeconds: number('CONTROL_TTL_SECONDS', 45, 15, 300),
   maxUploadMb: number('MAX_UPLOAD_MB', 10, 1, 50),
+  maxImagePixels: number('MAX_IMAGE_PIXELS', 24000000, 1000000, 40000000),
   mediaQuotaMb: number('MEDIA_QUOTA_MB', 1024, 10, 100000),
   maxMediaFiles: number('MAX_MEDIA_FILES', 2000, 10, 100000),
   auditRetentionDays: number('AUDIT_RETENTION_DAYS', 180, 30, 3650),
   seed: {
-    adminUsername: required('SEED_ADMIN_USERNAME', 3),
-    adminPassword: required('SEED_ADMIN_PASSWORD', 12),
-    operatorUsername: required('SEED_OPERATOR_USERNAME', 3),
-    operatorPassword: required('SEED_OPERATOR_PASSWORD', 12)
+    adminUsername: process.env.SEED_ADMIN_USERNAME || '',
+    adminPassword: process.env.SEED_ADMIN_PASSWORD || '',
+    operatorUsername: process.env.SEED_OPERATOR_USERNAME || '',
+    operatorPassword: process.env.SEED_OPERATOR_PASSWORD || ''
   },
   desktop: {
     host: required('DESKTOP_HOST'),

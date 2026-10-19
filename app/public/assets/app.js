@@ -1,7 +1,12 @@
-const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', drawer: null };
+const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', workspace: 'main', drawer: null };
 const $ = (selector) => document.querySelector(selector);
 
 async function api(path, options = {}) {
+  if (/^\/api\/(apps|control|images)(\/|\?|$)/.test(path)) {
+    const url = new URL(path, location.origin);
+    url.searchParams.set('workspace', state.workspace);
+    path = url.pathname + url.search;
+  }
   const response = await fetch(path, {
     ...options,
     headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) }
@@ -55,6 +60,17 @@ async function refreshApps() {
 }
 
 async function activateApp(service) {
+  const target = state.user.services[service];
+  if (!target) return;
+  if (target.workspace !== state.workspace) {
+    if (state.control?.canControl) await api('/api/control/release', { method: 'POST' });
+    state.workspace = target.workspace;
+    state.activeApp = service;
+    $('#remote-frame').src = `/remote?workspace=${state.workspace}`;
+    await Promise.all([refreshControl(), refreshImages(), refreshApps()]);
+    if (!state.control?.canControl) showServiceMessage('Este espacio está listo. Elegí Empezar a usar para controlarlo.');
+    return;
+  }
   if (service === state.activeApp) return;
   try {
     const result = await api(`/api/apps/${service}/activate`, { method: 'POST' });
@@ -126,7 +142,7 @@ function renderImages() {
     const deleteButton = element.querySelector('.delete-image');
     const editTags = element.querySelector('.edit-tags');
     const remotePath = `/shared/images/${image.stored_name}`;
-    preview.href = `/api/images/${image.id}/content`;
+    preview.href = `/api/images/${image.id}/content?workspace=${state.workspace}`;
     img.src = preview.href;
     img.alt = image.original_name;
     name.textContent = image.original_name;
@@ -138,7 +154,7 @@ function renderImages() {
       copy.textContent = 'Copiada';
       setTimeout(() => { copy.textContent = 'Copiar ruta'; }, 1500);
     });
-    if (state.user.role === 'admin') {
+    if (state.user.canManageMedia) {
       editTags.hidden = false;
       editTags.addEventListener('click', async () => {
         const value = prompt('Etiquetas separadas por coma:', image.tags?.join(', ') || '');
@@ -176,7 +192,7 @@ function renderUsers(users) {
     const name = document.createElement('strong');
     name.textContent = user.username;
     const details = document.createElement('span');
-    details.textContent = `${user.role === 'admin' ? 'Administrador' : 'Operador'}${user.enabled ? '' : ' · desactivado'}`;
+    details.textContent = `${({ admin: 'Administrador', cashier: 'Cajero' })[user.role]}${user.enabled ? '' : ' · desactivado'}`;
     left.append(name, details);
     row.append(left);
     if (user.id !== state.user.id) {
@@ -190,7 +206,7 @@ function renderUsers(users) {
       });
       const role = document.createElement('select');
       role.className = 'role-select';
-      role.innerHTML = '<option value="operator">Operador</option><option value="admin">Admin</option>';
+      role.innerHTML = '<option value="cashier">Cajero</option><option value="admin">Admin</option>';
       role.value = user.role;
       role.addEventListener('change', async () => {
         try { await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ role: role.value }) }); await refreshAdmin(); } catch (error) { alert(error.message); role.value = user.role; }
@@ -272,7 +288,11 @@ async function refreshSecurity() {
 }
 
 $('#request-control').addEventListener('click', async () => {
-  try { state.control = await api('/api/control/request', { method: 'POST' }); renderControl(); } catch (error) { alert(error.message); await refreshControl(); }
+  try {
+    state.control = await api('/api/control/request', { method: 'POST' }); renderControl();
+    const result = await api(`/api/apps/${state.activeApp}/activate`, { method: 'POST' });
+    state.activeApp = result.active; renderActiveApp();
+  } catch (error) { alert(error.message); await refreshControl(); }
 });
 document.querySelectorAll('[data-service]').forEach((button) => button.addEventListener('click', () => activateApp(button.dataset.service)));
 document.querySelectorAll('[data-drawer]').forEach((button) => button.addEventListener('click', () => openDrawer(button.dataset.drawer)));
@@ -316,6 +336,10 @@ $('#create-user-form').addEventListener('submit', async (event) => {
 async function boot() {
   const me = await api('/api/me');
   state.user = me.user; state.control = me.control;
+  state.workspace = state.user.workspace;
+  state.activeApp = 'whatsapp';
+  document.querySelectorAll('[data-service]').forEach(button => { button.hidden = !state.user.services[button.dataset.service]; });
+  $('#remote-frame').src = `/remote?workspace=${state.workspace}`;
   $('#identity').textContent = state.user.username;
   $('#identity-avatar').textContent = state.user.username.slice(0, 1).toUpperCase();
   if (state.user.role === 'admin') { $('#admin-nav').hidden = false; await refreshAdmin(); }

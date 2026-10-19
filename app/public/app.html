@@ -63,7 +63,7 @@
           </div>
         </header>
         <p id="service-message" class="service-message" role="status" hidden></p>
-        <div class="remote-frame-wrap"><iframe id="remote-frame" title="Mensajería remota compartida" src="/remote" allow="clipboard-read; clipboard-write"></iframe></div>
+        <div class="remote-frame-wrap"><iframe id="remote-frame" title="Mensajería remota compartida" src="about:blank" allow="clipboard-read; clipboard-write"></iframe></div>
         <footer class="stage-footer"><span class="footer-dot" aria-hidden="true"></span><span>Un espacio para todo el equipo</span><span class="footer-note">Una persona a la vez, todos conectados.</span></footer>
       </main>
 
@@ -88,7 +88,7 @@
           <form id="create-user-form" class="stacked-form">
             <input name="username" placeholder="Usuario" minlength="3" required>
             <input name="password" type="password" placeholder="Contraseña (12+ caracteres)" minlength="12" required>
-            <select name="role"><option value="operator">Operador</option><option value="admin">Admin</option></select>
+            <select name="role"><option value="cashier">Cajero</option><option value="admin">Admin</option></select>
             <button class="button" type="submit">Crear usuario</button>
           </form>
           <div id="user-list" class="user-list"></div>

@@ -19,7 +19,7 @@ mkdir -p /opt/mensajeria-remota
 tar -xzf /root/mensajeria-remota-hostinger.tar.gz -C /opt/mensajeria-remota
 cd /opt/mensajeria-remota
 cp .env.example .env
-docker run --rm -v "$PWD:/work" -w /work node:22-alpine node scripts/ensure-local-secrets.mjs
+docker run --rm -v "$PWD:/work" -w /work node:24-alpine node scripts/ensure-local-secrets.mjs
 chmod 600 .env
 sed -i 's/^COOKIE_SECURE=.*/COOKIE_SECURE=true/' .env
 ```
@@ -39,11 +39,11 @@ docker compose -f docker-compose.yml -f docker-compose.hostinger.yml ps
 curl --fail http://127.0.0.1:8080/health
 ```
 
-El overlay coloca `caddy` en un perfil optativo, por lo que el comando anterior inicia únicamente `db`, `desktop` y `portal`. No uses `--profile standalone-caddy` en esta VPS.
+El overlay excluye Caddy. Quedan `db`, `desktop` y `portal` saludables, más `migrate` finalizado con código 0. `migrate` es el único servicio de aplicación con acceso administrador PostgreSQL; crea el usuario limitado y migra el esquema antes de iniciar el portal. No uses `--profile standalone-caddy` en esta VPS.
 
 ## 3. Conectar el Nginx existente
 
-Antes de este paso, el registro DNS `A` del subdominio elegido debe apuntar a la IPv4 de la VPS. Copiá la plantilla y reemplazá el dominio:
+Solo para una instalación nueva: el registro DNS `A` debe apuntar a la IPv4 de la VPS. Copiá la plantilla y reemplazá el dominio. Si ya existe el sitio con Certbot, NO sobrescribas su archivo: seguí la sección de actualización.
 
 ```bash
 cp deploy/hostinger/mensajeria-remota.nginx.conf.example /etc/nginx/sites-available/mensajeria-remota
@@ -65,11 +65,38 @@ Abrí `https://panel.tudominio.com`, ingresá con usuario y contraseña y cambi�
 
 El panel ofrece **WhatsApp** y **WhatsApp Publi**. Al abrir WhatsApp Publi por primera vez, escaneá el QR de la segunda cuenta. Cada una usa su propio perfil y volumen persistente, aunque ambas salen por la misma IP de la VPS. El cambio de nombre conserva el volumen existente y la cuenta vinculada.
 
-Al actualizar desde una versión con 2FA, las cuentas existentes pasan a ingresar con su contraseña habitual. No se requiere ejecutar SQL ni modificar el `.env`. Para esta actualización de interfaz y acceso basta con reconstruir `portal`; no hace falta reiniciar el escritorio:
+## Actualizar una instalación existente (seguridad y roles)
+
+Esta versión necesita reconstruir todo el conjunto y añadir `DB_APP_PASSWORD` al `.env`. No alcanza con reconstruir solo `portal` ni usar `--no-deps`. Los usuarios existentes conservan sus contraseñas; `operator` se convierte a Cajero. Solo quedan Admin y Cajero, ambos con WhatsApp, WhatsApp Publi, Telegram y Textos. No vuelve el 2FA.
+
+1. Asegurá una copia cifrada y verificada de base, dos perfiles y medios, más un resguardo del código y `.env`. Guardá los resguardos fuera de `/opt/mensajeria-remota`, con permisos privados. No sigas sin una copia recuperable. La guía principal explica restic; el script de esta versión se puede ejecutar desde un paquete extraído aparte, permaneciendo en el directorio de la instalación actual para usar su Compose.
+2. Extraé el paquete nuevo sobre el código existente **sin copiar un `.env` local encima del de producción**. Los archivos privados nunca deben estar en el paquete Git.
+3. Desde `/opt/mensajeria-remota`, completá únicamente secretos faltantes:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.hostinger.yml up -d --build --no-deps portal
+docker run --rm -v "$PWD:/work" -w /work node:24-alpine node scripts/ensure-local-secrets.mjs
+chmod 600 .env
+docker compose -f docker-compose.yml -f docker-compose.hostinger.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.hostinger.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.hostinger.yml ps -a
+curl --fail http://127.0.0.1:8080/health
 ```
+
+El script no rota las claves ya configuradas ni cambia contraseñas existentes. Se mantienen los nombres de volúmenes `chromium-profile`, `chromium-whatsapp-2-profile`, `media-data` y `postgres-data`. PostgreSQL sigue en la versión mayor 16. No uses `down -v`, `volume prune` ni borres perfiles para solucionar un arranque.
+
+4. En **solo** `/etc/nginx/sites-available/mensajeria-remota`, hacé un resguardo y reemplazá la línea XFF si todavía agrega el encabezado recibido del cliente:
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+Conservá los bloques HTTPS y certificados generados por Certbot, los encabezados WebSocket y todos los demás sitios. Validá con `nginx -t` y recién entonces `systemctl reload nginx`. No vuelvas a copiar la plantilla HTTP sobre el archivo TLS actual.
+
+5. Verificá desde afuera `https://panel.gestionmensajes.online/health`, login, cuatro botones, toma/liberación de control, subida/adjunto de foto y portapapeles de Textos. Probá dos sesiones distintas del mismo cajero: la segunda debe observar, no heredar el control. Cambiar contraseña/desactivar cuenta debe cortar el acceso remoto existente.
+
+6. Verificá el sandbox de ambos Chromium con las instrucciones de [desktop/README.md](../../desktop/README.md). Si Ubuntu/AppArmor bloquea namespaces, revisá `docker compose ... logs desktop` y los logs de denegación del kernel. No desactives AppArmor/seguridad global ni agregues `--no-sandbox`; mantené la actualización detenida hasta ajustar una política específica del host. La comprobación local en Docker Desktop no prueba compatibilidad con este kernel.
+
+No se ejecutan cambios sobre Nginx, DNS, certificados o las otras aplicaciones desde el repositorio. Las instrucciones de esta sección son manuales.
 
 ## Importar fotos organizadas y el PDF de textos
 

@@ -38,14 +38,14 @@ echo "$OPENBOX_PID" > /tmp/openbox.pid
 
 # The primary Chromium user-data directory is a named persistent volume. It is
 # the browser identity used by WhatsApp 1, Telegram, and the comments PDF.
-# Chromium runs as the unprivileged browser user. Docker Desktop and the target
-# VPS profile deny the nested PID/network namespaces required by Chromium's
-# sandbox; keep Docker as the outer isolation boundary rather than granting the
-# broad SYS_ADMIN capability solely to satisfy that inner sandbox.
-runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+# Chromium runs unprivileged with its namespace sandbox enabled. The custom
+# seccomp profile permits the namespace/chroot syscalls needed by that sandbox.
+# A sandbox failure stops this desktop; there is no insecure fallback.
+browser_env=(env -i PATH=/usr/local/bin:/usr/bin:/bin DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser LANG=C.UTF-8)
+runuser -u browser -- "${browser_env[@]}" \
   chromium \
     --user-data-dir=/data/chromium \
-    --no-sandbox \
+    --disable-setuid-sandbox \
     --no-first-run \
     --no-default-browser-check \
     --disable-dev-shm-usage \
@@ -69,10 +69,10 @@ wmctrl -lx 2>/dev/null | grep -qi chromium
 # Capture every existing Chromium window before starting it; the first new
 # window is then a stable identifier even though both WhatsApp titles match.
 wmctrl -lx 2>/dev/null | awk 'tolower($0) ~ /chromium/ { print $1 }' > /tmp/chromium-windows-before-2
-runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
+runuser -u browser -- "${browser_env[@]}" \
   chromium \
     --user-data-dir=/data/chromium-whatsapp-2 \
-    --no-sandbox \
+    --disable-setuid-sandbox \
     --no-first-run \
     --no-default-browser-check \
     --disable-dev-shm-usage \
@@ -104,8 +104,8 @@ fi
 
 # Telegram joins the primary process and persistent profile as another
 # app-mode window.
-runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
-  chromium --user-data-dir=/data/chromium --no-sandbox --app=https://web.telegram.org/ \
+runuser -u browser -- "${browser_env[@]}" \
+  chromium --user-data-dir=/data/chromium --disable-setuid-sandbox --app=https://web.telegram.org/ \
   >/tmp/telegram-launch.log 2>&1 &
 
 # The shared comments PDF opens as a third app-mode Chromium window. Because it
@@ -114,7 +114,7 @@ runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/run
 TEXTOS_PDF=/shared/images/documentos/TEXTOS.pdf
 if [ -r "$TEXTOS_PDF" ]; then
   runuser -u browser -- env DISPLAY=:1 HOME=/home/browser XDG_RUNTIME_DIR=/tmp/runtime-browser \
-    chromium --user-data-dir=/data/chromium --no-sandbox --app="file://$TEXTOS_PDF" \
+    chromium --user-data-dir=/data/chromium --disable-setuid-sandbox --app="file://$TEXTOS_PDF" \
     >/tmp/textos-launch.log 2>&1 &
 else
   echo "Textos PDF not found at $TEXTOS_PDF; the Textos service will remain unavailable" >&2

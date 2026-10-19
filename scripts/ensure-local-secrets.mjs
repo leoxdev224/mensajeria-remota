@@ -13,6 +13,7 @@ try {
 
 const generators = {
   POSTGRES_PASSWORD: () => crypto.randomBytes(36).toString('base64url'),
+  DB_APP_PASSWORD: () => crypto.randomBytes(36).toString('base64url'),
   JWT_SECRET: () => crypto.randomBytes(48).toString('base64url'),
   DESKTOP_CONTROL_TOKEN: () => crypto.randomBytes(48).toString('base64url'),
   SEED_ADMIN_PASSWORD: () => crypto.randomBytes(24).toString('base64url'),

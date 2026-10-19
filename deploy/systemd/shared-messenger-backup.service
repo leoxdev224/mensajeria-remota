@@ -7,4 +7,4 @@ After=docker.service
 Type=oneshot
 WorkingDirectory=/opt/mensajeria-remota
 EnvironmentFile=/etc/mensajeria-remota/backup.env
-ExecStart=/bin/sh /opt/mensajeria-remota/scripts/backup.sh
+ExecStart=/bin/bash /opt/mensajeria-remota/scripts/backup.sh

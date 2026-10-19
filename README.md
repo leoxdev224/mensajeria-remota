@@ -14,7 +14,7 @@ No reemplaza todavía al portal autenticado ni debe publicarse directamente. Las
 
 ```mermaid
 flowchart LR
-  U[Admin u Operador\nNavegador propio] -->|HTTPS / WSS| C[Caddy]
+  U[Admin o Cajero\nNavegador propio] -->|HTTPS / WSS| C[Caddy o Nginx]
   C --> P[Portal Node.js\nautenticación + roles]
   P <--> D[(PostgreSQL\nusuarios, sesiones, auditoría)]
   P -->|WebSocket RFB filtrado\nsolo un controlador| X[Chromium en escritorio virtual]
@@ -33,9 +33,10 @@ El servicio **Textos** abre el PDF compartido en una tercera ventana del mismo C
 
 ## Roles incluidos
 
-| Capacidad | Admin | Operador |
+| Capacidad | Admin | Cajero |
 | --- | --- | --- |
 | Ver y controlar Chromium | Sí | Sí, de a una persona a la vez |
+| WhatsApp, WhatsApp Publi, Telegram y Textos | Sí | Sí |
 | Solicitar / soltar control | Sí | Sí |
 | Forzar la toma de control | Sí | No |
 | Subir y usar imágenes | Sí | Sí |
@@ -45,6 +46,8 @@ El servicio **Textos** abre el PDF compartido en una tercera ventana del mismo C
 | Reautenticar WhatsApp/Telegram con QR | Sí, desde Chromium | Puede hacerlo técnicamente si obtiene control |
 
 La última fila es una consecuencia inevitable de compartir un navegador real. No existe una forma segura de convertir WhatsApp Web o Telegram Web en “solo enviar” desde esta arquitectura. Para ese permiso estricto será necesario pasar a WhatsApp Cloud API/Telegram Bot API o a una interfaz propia con APIs oficiales.
+
+Solo existen los roles `admin` y `cashier`. Los antiguos `operator` se convierten automáticamente a Cajero, conservando usuarios y contraseñas. No existe el rol Publicista. El nombre de variable `SEED_OPERATOR_*` se mantiene por compatibilidad, pero crea un Cajero. Los dos perfiles de WhatsApp comparten escritorio, portapapeles, biblioteca y un único turno de control; sus cookies y cuentas siguen siendo independientes.
 
 ## Estructura
 
@@ -65,7 +68,7 @@ La última fila es una consecuencia inevitable de compartir un navegador real. N
 
 ## Ejecutarlo localmente
 
-Requisitos: Docker Desktop con Docker Compose v2 y al menos 6 GB de RAM asignada a Docker. La primera compilación descarga las imágenes y el paquete de Chromium.
+Requisitos: Docker Desktop con Compose moderno y al menos 6 GB de RAM asignada a Docker (8 GB recomendados), más Node.js 24 LTS para las herramientas locales. La primera compilación descarga las imágenes y Chromium.
 
 1. Copiá el ejemplo de configuración:
 
@@ -79,7 +82,7 @@ Requisitos: Docker Desktop con Docker Compose v2 y al menos 6 GB de RAM asignada
    node scripts/ensure-local-secrets.mjs
    ```
 
-   El script completa `.env` sin mostrar los valores. Mantiene claves independientes para PostgreSQL, firma de sesiones y control interno del escritorio. No guardes `.env` en Git.
+   El script completa `.env` sin mostrar los valores ni rotar secretos existentes. Mantiene claves independientes para PostgreSQL administrador, conexión limitada del portal (`DB_APP_PASSWORD`), sesiones y control del escritorio. No guardes `.env` en Git. En instalaciones existentes ejecutalo también antes de actualizar.
 
 3. Levantá el conjunto:
 
@@ -100,7 +103,7 @@ docker compose logs --tail=100 portal desktop
 Invoke-WebRequest http://localhost:8080/health
 ```
 
-Los cuatro contenedores deben figurar como `healthy`. Para detenerlos sin perder los perfiles ni las sesiones: `docker compose down`. **No** agregues `-v` salvo que quieras borrar deliberadamente la base de datos, ambos perfiles Chromium y las imágenes.
+`db`, `desktop`, `portal` y `caddy` deben figurar como `healthy`; `migrate` debe terminar con código 0, no mantenerse corriendo. Para detenerlos sin perder perfiles ni sesiones: `docker compose down`. **No** agregues `-v`: elimina los datos persistentes. Si el puerto 8080 está ocupado, definí `HTTP_PORT=8088` en `.env` y abrí `http://localhost:8088`.
 
 ## Pruebas automáticas
 
@@ -116,23 +119,27 @@ La suite de integración requiere el conjunto local activo y usa las cuentas def
 npm --prefix app run test:integration
 ```
 
+Si usás otro puerto, definí primero `$env:TEST_BASE_URL='http://127.0.0.1:8088'` en PowerShell. Ejecutá estas pruebas sobre una instalación de desarrollo: crean sesiones, toman el control y generan eventos de auditoría.
+
 La suite comprueba salud, acceso con usuario y contraseña, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp/WhatsApp Publi y Telegram y permisos/búsqueda/etiquetas de la biblioteca. Crea una imagen PNG mínima y elimina sus datos temporales al terminar. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`.
 
-El workflow de GitHub Actions ejecuta pruebas, `npm audit`, validación de Compose y build de imágenes. Está preparado en el repositorio, pero no publica ni despliega nada.
+El workflow ejecuta pruebas, `npm audit`, Compose, build, integración con contenedores y pruebas de backup. No publica ni despliega nada. La matriz de correcciones de los diez hallazgos está en [SECURITY.md](./SECURITY.md).
 
 ## Seguridad implementada en el MVP
 
 - Contraseñas con bcrypt (coste 12), cookies HTTP-only `SameSite=Strict`, JWT firmado con registro de sesión en PostgreSQL y vencimiento configurable (8 h por defecto).
-- Protección de origen en acciones de escritura, cabeceras restrictivas y rate limit básico de inicio de sesión por IP/usuario.
+- Protección de origen en mutaciones y WebSockets; cabeceras restrictivas y límites de login persistidos en PostgreSQL (IP, cuenta y global). El proxy debe reemplazar, no confiar, en `X-Forwarded-For` del cliente.
 - Roles verificados del lado del servidor, no solo en la UI.
 - El acceso utiliza únicamente usuario y contraseña. La verificación 2FA fue retirada también del servidor; las cuentas existentes ingresan sin código. Las antiguas columnas MFA se conservan sin uso para evitar una migración destructiva; las variables `DATA_ENCRYPTION_KEY` y `BOOTSTRAP_ADMIN_TOTP_SECRET` ya no se utilizan y pueden quedar en un `.env` anterior sin afectar el arranque.
-- Panel de sesiones activas con última actividad, revocación individual y cierre de las demás sesiones. Las sesiones revocadas o vencidas se depuran automáticamente.
+- Revocación de sesiones que cierra inmediatamente sus WebSockets; los cambios externos se detectan en aproximadamente un segundo. El control pertenece a una sesión concreta, no a todos los accesos del mismo usuario.
 - Auditoría de inicios de sesión, accesos al escritorio, tomas/liberaciones de control, cambios de usuarios y biblioteca. Las IP se almacenan como hash con clave, no en texto plano. `AUDIT_RETENTION_DAYS` controla la retención (180 días por defecto).
-- La biblioteca aplica cuota total y límite de archivos, permite buscar por nombre/etiqueta y admite hasta diez etiquetas normalizadas por imagen.
+- Imágenes decodificadas y recodificadas a WebP, con límites de bytes, píxeles, tiempo y concurrencia. Cuota física serializada con un bloqueo PostgreSQL; limpieza ante errores y recuperación de operaciones interrumpidas al arrancar. Los medios importados también cuentan en la cuota.
 - La biblioteca se monta en el escritorio como `:ro`. Chromium puede leer archivos seleccionados, pero no puede alterar el volumen de medios directamente.
 - VNC usa `SecurityTypes None` **únicamente dentro de la red Docker interna**. Nunca expongas el puerto 5901, ni publiques el contenedor `desktop`.
 - El controlador de ventanas escucha en `6081` solo dentro de Docker, exige un token compartido con el portal y permite activar exclusivamente WhatsApp, WhatsApp Publi, Telegram o Textos. El identificador interno `whatsapp2` y el volumen `chromium-whatsapp-2-profile` se conservan para mantener las sesiones existentes. No publiques ese puerto.
-- Chromium se ejecuta con `--no-sandbox` porque la variante setuid/namespaces fue probada y el kernel la bloqueó dentro del contenedor. No se concede `SYS_ADMIN`: el contenedor continúa sin privilegios y aislado por Docker. Antes de producción conviene evaluar una imagen de navegador endurecida o un perfil específicamente diseñado para reactivar el sandbox interno.
+- Chromium corre como usuario sin privilegios, con sandbox de namespaces activo y seccomp específico, sin `SYS_ADMIN`, `privileged` ni `--no-sandbox`. Si el host bloquea el sandbox, el escritorio falla y debe corregirse la política del host; no hay fallback inseguro. Ver [desktop/README.md](./desktop/README.md).
+- El portal corre sin root, con filesystem raíz de solo lectura, recursos acotados y usuario PostgreSQL sin superusuario ni permisos DDL. Solo el servicio transitorio `migrate` recibe las credenciales de administrador de PostgreSQL.
+- El parser RFB valida el flujo completo (fragmentos y mensajes concatenados); se limitan payload, portapapeles, colas, frecuencia y conexiones WebSocket.
 
 ## Despliegue posterior en Ubuntu 24.04
 
@@ -147,6 +154,7 @@ Si la VPS ya utiliza Nginx para otros sitios, no uses el overlay de Caddy. El de
    JWT_SECRET=<valor aleatorio de 32+ caracteres>
    DESKTOP_CONTROL_TOKEN=<token aleatorio independiente>
    POSTGRES_PASSWORD=<valor aleatorio largo>
+   DB_APP_PASSWORD=<otro valor aleatorio largo>
    ```
 
    Conservá el resto de los valores requeridos del ejemplo, reemplazando también las contraseñas bootstrap. No reutilices las claves de desarrollo.
@@ -165,15 +173,16 @@ No uses Vercel para este proyecto: el perfil de Chromium, el escritorio virtual 
 
 ## Backups cifrados
 
-El script incluido transmite copias de PostgreSQL, ambos perfiles de Chromium, medios y estado TLS directamente a un repositorio [restic](https://restic.net/); restic cifra los datos en el origen. En la VPS instalá restic y configurá un destino privado compatible (S3, B2, SFTP, etc.) y su contraseña fuera del repositorio:
+El script guarda un único snapshot coherente de PostgreSQL, ambos perfiles, medios, `.env` y estado TLS de Caddy si existe. Usa staging local privado (permiso 0700) y luego [restic](https://restic.net/) cifra el paquete antes de enviarlo. Necesitás Bash, restic, Python 3 y espacio temporal libre para las copias comprimidas y el bundle. Configurá un destino privado fuera de la VPS y guardá su contraseña fuera del repositorio:
 
 ```bash
 export RESTIC_REPOSITORY='s3:s3.amazonaws.com/mi-bucket-privado/mensajeria'
 export RESTIC_PASSWORD_FILE='/root/.config/restic/mensajeria-password'
-sh scripts/backup.sh
+restic init  # Solo para un repositorio nuevo.
+bash scripts/backup.sh
 ```
 
-Durante la copia se detiene brevemente el escritorio para obtener un perfil Chromium coherente y se reinicia incluso si el backup falla. Cada componente conserva 7 copias diarias, 4 semanales y 6 mensuales de manera independiente. El script ejecuta además una verificación parcial del repositorio; `RESTIC_CHECK_SUBSET` permite ajustar la fracción.
+Durante la copia se detienen portal y escritorio, y se reinician incluso si falla un productor. No se crea un snapshot si falla `pg_dump` o una exportación de volumen. La retención es 7 diarias, 4 semanales y 6 mensuales del paquete completo. Se verifica una parte del repositorio (`RESTIC_CHECK_SUBSET`). Por defecto usa el overlay Hostinger; para Caddy exclusivo definí `DEPLOYMENT_MODE=standalone`, y para desarrollo `DEPLOYMENT_MODE=local`. El proyecto predeterminado es `shared-messenger`.
 
 En Ubuntu, copiá las unidades incluidas y activá los timers:
 
@@ -184,7 +193,7 @@ sudo systemctl enable --now shared-messenger-backup.timer shared-messenger-healt
 systemctl list-timers 'shared-messenger-*'
 ```
 
-Guardá `RESTIC_REPOSITORY` y `RESTIC_PASSWORD_FILE` con permisos restrictivos en `/etc/mensajeria-remota/backup.env`. El health timer comprueba los cuatro contenedores y `/health`; conectalo a las alertas del proveedor para recibir fallos de unidades systemd.
+Guardá esas variables con permisos restrictivos en `/etc/mensajeria-remota/backup.env`. El health timer comprueba `db`, `desktop`, `portal` y `/health`; conectalo a alertas externas. Nginx, su certificado y su renovación se respaldan aparte si usás Hostinger: el paquete no modifica los otros sitios del servidor.
 
 ### Restauración de emergencia
 
@@ -192,15 +201,17 @@ Guardá `RESTIC_REPOSITORY` y `RESTIC_PASSWORD_FILE` con permisos restrictivos e
 
 ```bash
 export RESTORE_CONFIRM=shared-messenger-restore
-sh scripts/restore.sh
+bash scripts/restore.sh
 sh scripts/healthcheck.sh
 ```
 
-Podés fijar snapshots concretos con `RESTORE_DATABASE_SNAPSHOT`, `RESTORE_CHROMIUM_SNAPSHOT`, `RESTORE_CHROMIUM_WHATSAPP_2_SNAPSHOT`, `RESTORE_MEDIA_SNAPSHOT` y `RESTORE_CADDY_SNAPSHOT`; si se omiten, usa el último snapshot de cada componente. Practicá y documentá una restauración aislada antes de trabajar con cuentas reales. Protegé también la contraseña de restic y el acceso al destino.
+Elegí el paquete completo con `RESTORE_SNAPSHOT=<id>` (por defecto `latest`). Se valida íntegramente antes de tocar servicios o datos: componentes completos, gzip/tar, rutas y enlaces. La carga SQL usa una sola transacción, sin borrar previamente la base. Si `.env` difiere, se detiene: revisá los secretos y usá `RESTORE_ENV=true` solo en el host aislado de recuperación. Las escrituras a múltiples volúmenes no son una transacción global; un fallo de disco exige mantener el servicio detenido y repetir desde el snapshot. Los snapshots viejos por componente se conservan, pero requieren el procedimiento de recuperación de su versión; el nuevo script no mezcla componentes de fechas diferentes.
+
+Prueba automatizada sin datos reales (Bash, restic y Python 3): `bash scripts/test-backup-safety.sh`. Usa un Docker simulado y un repositorio restic temporal real; comprueba fallos de productores, ida y vuelta cifrada y rechazo de archivos corruptos/enlaces inseguros. No sustituye un simulacro de recuperación completo en otra VPS.
 
 ## Límites del MVP y siguientes pasos recomendados
 
 - El control exclusivo se aplica al flujo de eventos de entrada del escritorio. La persona que posee el control mantiene el alcance completo que dan WhatsApp Web y Telegram Web.
 - El registro de actividad guarda acciones del portal, no el contenido de mensajes ni cada acción realizada dentro de las aplicaciones web.
-- Para producción aún faltan alertas externas conectadas a los timers, una restauración ensayada, rotación periódica de dependencias/imágenes y una revisión de endurecimiento específica de Chromium.
+- Para producción faltan alertas externas, un simulacro completo de recuperación, rotación periódica de dependencias/imágenes y verificar el sandbox en el kernel/AppArmor de la VPS. Pasar pruebas locales no equivale a desplegar o validar ese servidor.
 - Antes de operar con cuentas reales, definí quién es titular de cada cuenta y validá que el uso cumpla los términos de WhatsApp/Telegram y la normativa aplicable.
