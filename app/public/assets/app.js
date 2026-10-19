@@ -1,4 +1,4 @@
-const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', workspace: 'main', drawer: null };
+const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', workspace: 'main', drawer: null, reopeningTexts: false };
 const $ = (selector) => document.querySelector(selector);
 
 async function api(path, options = {}) {
@@ -101,6 +101,11 @@ function renderControl() {
   const request = $('#request-control');
   const release = $('#release-control');
   const takeover = $('#takeover-control');
+  const reopen = $('#reopen-texts');
+  reopen.hidden = !state.user?.services?.textos;
+  reopen.disabled = !control?.canControl || state.reopeningTexts;
+  reopen.textContent = state.reopeningTexts ? 'Reabriendo…' : 'Reabrir PDF';
+  reopen.title = control?.canControl ? 'Volver a abrir el PDF original sin cerrar WhatsApp ni Telegram' : 'Elegí Empezar a usar para reabrir el PDF';
   if (control?.canControl) {
     status.textContent = 'Estás al mando';
     status.className = 'status-own';
@@ -233,7 +238,7 @@ function renderAudit(events) {
     session_revoked: 'Cerró un acceso', other_sessions_revoked: 'Cerró sus otros accesos',
     remote_control_acquired: 'Empezó a usar la cuenta', remote_control_taken_over: 'Tomó el control',
     remote_control_released: 'Dejó de usar la cuenta', remote_app_activated: 'Cambió de conversación',
-    remote_view_started: 'Abrió la bandeja compartida', image_uploaded: 'Subió una imagen',
+    remote_view_started: 'Abrió la bandeja compartida', remote_texts_reopened: 'Volvió a abrir el PDF de textos', image_uploaded: 'Subió una imagen',
     image_tags_updated: 'Editó las etiquetas de una imagen', image_deleted: 'Eliminó una imagen',
     user_created: 'Agregó una persona al equipo', user_updated: 'Actualizó una cuenta'
   };
@@ -293,6 +298,24 @@ $('#request-control').addEventListener('click', async () => {
     const result = await api(`/api/apps/${state.activeApp}/activate`, { method: 'POST' });
     state.activeApp = result.active; renderActiveApp();
   } catch (error) { alert(error.message); await refreshControl(); }
+});
+$('#reopen-texts').addEventListener('click', async () => {
+  if (!state.control?.canControl || state.reopeningTexts) return;
+  state.reopeningTexts = true;
+  renderControl();
+  try {
+    const result = await api('/api/apps/textos/reopen', { method: 'POST' });
+    state.activeApp = result.active;
+    renderActiveApp();
+    showServiceMessage('El PDF de textos volvió a abrirse.');
+    await refreshApps().catch(() => {});
+  } catch (error) {
+    showServiceMessage(error.message);
+    await refreshControl().catch(() => {});
+  } finally {
+    state.reopeningTexts = false;
+    renderControl();
+  }
 });
 document.querySelectorAll('[data-service]').forEach((button) => button.addEventListener('click', () => activateApp(button.dataset.service)));
 document.querySelectorAll('[data-drawer]').forEach((button) => button.addEventListener('click', () => openDrawer(button.dataset.drawer)));

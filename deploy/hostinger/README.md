@@ -110,6 +110,8 @@ docker compose -f docker-compose.yml -f docker-compose.hostinger.yml up -d --bui
 
 En el selector de archivos del navegador remoto aparecerá **Fotos organizadas** dentro de Home. El botón **Textos** abre `TEXTOS.pdf` en una tercera ventana del mismo Chromium; el texto copiado allí queda disponible al volver a WhatsApp o Telegram y usar `Ctrl+V`.
 
+**Reabrir PDF**, debajo de Textos, restaura el documento cuando se abrió un enlace o se cerró la ventana. Exige tener el control, funciona para Admin y Cajero y no reinicia las cuentas de mensajería. Para incorporar esta opción hay que reconstruir `desktop` y `portal`, no solo recargar el panel. Si todavía está pendiente la actualización de seguridad anterior, seguí primero esa sección completa (incluido `migrate`). No se actualiza automáticamente la VPS.
+
 ## Operaciones
 
 ```bash

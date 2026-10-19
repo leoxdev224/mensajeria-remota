@@ -110,15 +110,19 @@ async function controlState(user, workspace) {
     expiresAt: active ? row.expires_at : null, canControl: !!(active && row.controller_session_id === user.sessionId) };
 }
 
-async function desktopControl(workspace, pathname, method = 'GET') {
+async function desktopControl(workspace, pathname, method = 'GET', timeoutMs = 4_000) {
   const target = desktopFor(workspace);
   const response = await fetch(`http://${target.host}:${target.controlPort}${pathname}`, {
     method,
     headers: { Authorization: `Bearer ${target.controlToken}` },
-    signal: AbortSignal.timeout(4_000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `Desktop control returned ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(payload.error || `Desktop control returned ${response.status}`);
+    error.desktopCode = payload.error;
+    throw error;
+  }
   return payload;
 }
 
@@ -266,6 +270,21 @@ app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncR
     await audit(request, 'remote_app_activated', { target: request.params.service });
     response.json(result);
   } catch { response.status(503).json({ error: 'La aplicación todavía se está iniciando.' }); }
+}));
+
+app.post('/api/apps/textos/reopen', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
+  const service = SERVICES.textos;
+  if (!canAccessWorkspace(request.user.role, service.workspace)) return response.status(403).json({ error: 'Aplicación no permitida.' });
+  const control = await controlState(request.user, service.workspace);
+  if (!control.canControl) return response.status(409).json({ error: 'Elegí Empezar a usar antes de reabrir el PDF.' });
+  try {
+    const result = await desktopControl(service.workspace, '/reopen/textos', 'POST', 8_000);
+    await audit(request, 'remote_texts_reopened', { target: 'textos' });
+    response.json(result);
+  } catch (error) {
+    if (error.desktopCode === 'texts_pdf_missing') return response.status(404).json({ error: 'El PDF de textos no está disponible. Pedile al administrador que lo cargue.' });
+    response.status(503).json({ error: 'No se pudo reabrir el PDF. Probá nuevamente en unos segundos.' });
+  }
 }));
 
 app.get('/api/images', requireAuth(), asyncRoute(async (request, response) => {

@@ -61,6 +61,7 @@ input:focus,select:focus { border-color:#ae795c; box-shadow:0 0 0 3px #ae795c1c;
 .rail-label { margin:0 12px 10px; color:#85897d; font-size:10px; font-weight:600; letter-spacing:.05em; }
 .service-list,.rail-tools { display:flex; flex-direction:column; gap:4px; }
 .rail-tools { margin-top:32px; }
+.rail-action { width:100%; min-height:30px; margin:0 0 8px; padding:6px 8px; font-size:11px; }
 .service-button { position:relative; display:flex; align-items:center; gap:10px; width:100%; min-height:46px; padding:8px 10px; border:1px solid transparent; border-radius:10px; color:#697061; background:transparent; font-size:12px; font-weight:500; text-align:left; }
 .service-button:hover { color:var(--text); background:#e4e4d8; }
 .service-button.active { color:#3c4635; background:#fffef9; border-color:#e1dfd3; box-shadow:0 2px 4px #30372f04; font-weight:650; }

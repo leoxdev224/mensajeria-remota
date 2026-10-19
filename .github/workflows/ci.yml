@@ -34,6 +34,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci --prefix app
       - run: npm --prefix app test
+      - run: python3 -m unittest discover -s desktop/tests -v
       - run: npm --prefix app audit --omit=dev
       - run: docker compose config --quiet
       - run: docker compose build

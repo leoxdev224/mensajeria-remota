@@ -31,6 +31,8 @@ El panel usa una barra lateral con las conversaciones y herramientas del equipo.
 
 El servicio **Textos** abre el PDF compartido en una tercera ventana del mismo Chromium. Esto permite copiar un comentario y pegarlo en WhatsApp o Telegram dentro del mismo escritorio remoto. Las campañas de imágenes importadas aparecen en Home como **Fotos organizadas**, conservando sus carpetas originales.
 
+Si un enlace del documento lleva a otra página, elegí **Reabrir PDF**, debajo de Textos, con el control tomado. La acción recupera el documento original incluso si su ventana se cerró, sin reiniciar Chromium ni cerrar WhatsApp o Telegram. Está disponible para Admin y Cajero; no permite elegir URLs o archivos arbitrarios. Si el PDF no fue importado, muestra un aviso para contactar al administrador.
+
 ## Roles incluidos
 
 | Capacidad | Admin | Cajero |

@@ -84,6 +84,7 @@ test('local MVP integration', async (context) => {
 
   await context.test('anonymous and invalid authentication are rejected', async () => {
     await expectStatus('/api/me', 401);
+    await expectStatus('/api/apps/textos/reopen', 401, { method: 'POST' });
     const appPage = await expectStatus('/app', 302);
     assert.equal(appPage.response.headers.get('location'), '/login');
     const remotePage = await expectStatus('/remote', 302);
@@ -122,6 +123,7 @@ test('local MVP integration', async (context) => {
       const otherAccess = await expectStatus('/api/control', 200, { cookie: disposableCookie });
       assert.equal(otherAccess.payload.canControl, false, 'A second session of the same cashier must not inherit control');
       await expectStatus('/api/control/request', 409, { method: 'POST', cookie: disposableCookie });
+      await expectStatus('/api/apps/textos/reopen', 409, { method: 'POST', cookie: disposableCookie });
       await expectStatus('/api/control/release', 200, { method: 'POST', cookie: operatorCookie });
       const disposableSessions = await expectStatus('/api/sessions', 200, { cookie: disposableCookie });
       const disposableSession = disposableSessions.payload.sessions.find((session) => session.current);
@@ -204,6 +206,20 @@ test('local MVP integration', async (context) => {
       await expectStatus('/remote?workspace=unknown', 403, { cookie: operatorCookie });
       await expectStatus('/api/images/not-a-uuid/content', 400, { cookie: operatorCookie });
       await expectStatus('/api/admin/users', 400, { method: 'POST', cookie: adminCookie, body: { username: 'obsolete-role-test', password: 'test-password-long-enough', role: 'publicist' } });
+    });
+
+    await context.test('cashier PDF recovery requires origin and reports success or a missing document', async () => {
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: adminCookie });
+      await expectStatus('/api/control/request', 200, { method: 'POST', cookie: operatorCookie });
+      const wrongOrigin = await fetch(`${baseUrl}/api/apps/textos/reopen`, {
+        method: 'POST', headers: { Cookie: operatorCookie, Origin: 'https://another.example' }
+      });
+      assert.equal(wrongOrigin.status, 403);
+      const result = await request('/api/apps/textos/reopen', { method: 'POST', cookie: operatorCookie });
+      assert.ok([200, 404].includes(result.response.status), JSON.stringify(result.payload));
+      if (result.response.status === 200) assert.equal(result.payload.active, 'textos');
+      else assert.match(result.payload.error, /PDF.*no está disponible/);
+      await expectStatus('/api/control/release', 200, { method: 'POST', cookie: operatorCookie });
     });
 
     await context.test('uppercase UUID cannot bypass self-protection and long passwords are rejected', async () => {

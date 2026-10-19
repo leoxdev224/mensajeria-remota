@@ -4,12 +4,23 @@ import json
 import os
 import re
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["DESKTOP_CONTROL_TOKEN"]
 PORT = int(os.environ.get("DESKTOP_CONTROL_PORT", "6081"))
 SERVICES = {"whatsapp": "whatsapp", "whatsapp2": None, "telegram": "telegram", "textos": "textos"}
 WHATSAPP2_WINDOW_FILE = "/tmp/whatsapp2.window"
+TEXTOS_PDF = "/shared/images/documentos/TEXTOS.pdf"
+TEXTOS_WINDOW_CLASS = "shared_images_documentos_textos.pdf.chromium"
+
+
+def text_window_ids(lines):
+    # Match the original app class, not the page title: clicking a PDF link
+    # changes the title, and a WhatsApp conversation could be named "Textos".
+    return [parts[0] for line in lines
+            if len(parts := line.split(None, 4)) >= 3
+            and parts[2].lower() == TEXTOS_WINDOW_CLASS]
 
 
 def window_lines():
@@ -22,6 +33,8 @@ def window_lines():
 
 def find_window(service):
     lines = window_lines()
+    if service == "textos":
+        return next(iter(text_window_ids(lines)), None)
     whatsapp2_id = None
     try:
         with open(WHATSAPP2_WINDOW_FILE, encoding="ascii") as tracked_window:
@@ -64,13 +77,52 @@ def activate(service):
     window_id = find_window(service)
     if not window_id:
         return False
+    activate_window(window_id)
+    return True
+
+
+def activate_window(window_id):
     environment = {**os.environ, "DISPLAY": ":1"}
     subprocess.run(["wmctrl", "-ia", window_id], env=environment, check=False)
     subprocess.run(
         ["wmctrl", "-ir", window_id, "-b", "add,maximized_vert,maximized_horz"],
         env=environment, check=False
     )
-    return True
+
+
+class TextsPdfMissing(Exception):
+    pass
+
+
+def reopen_texts():
+    if not os.path.isfile(TEXTOS_PDF) or not os.access(TEXTOS_PDF, os.R_OK):
+        raise TextsPdfMissing()
+    before = window_lines()
+    previous_ids = text_window_ids(before)
+    known_ids = {line.split(None, 1)[0] for line in before}
+    # Fixed document/profile only; no client-supplied URLs, commands or paths.
+    environment = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin", "DISPLAY": ":1",
+        "HOME": "/home/browser", "XDG_RUNTIME_DIR": "/tmp/runtime-browser",
+        "LANG": "C.UTF-8"
+    }
+    subprocess.run(
+        ["chromium", "--user-data-dir=/data/chromium", "--disable-setuid-sandbox",
+         f"--app=file://{TEXTOS_PDF}"], env=environment, check=True,
+        timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        new_id = next((value for value in text_window_ids(window_lines()) if value not in known_ids), None)
+        if new_id:
+            # Close only the old PDF app windows after the new one exists.
+            # Never restart Chromium or touch the messaging windows/profiles.
+            for old_id in previous_ids:
+                subprocess.run(["wmctrl", "-ic", old_id], env=environment, check=False, timeout=1)
+            activate_window(new_id)
+            return
+        time.sleep(0.1)
+    raise RuntimeError("PDF window did not become available")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -98,6 +150,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
+        if self.path == "/reopen/textos":
+            try:
+                reopen_texts()
+            except TextsPdfMissing:
+                return self.send_json(404, {"error": "texts_pdf_missing"})
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                return self.send_json(503, {"error": "texts_reopen_failed"})
+            return self.send_json(200, {"active": "textos"})
         match = re.fullmatch(r"/activate/(whatsapp|whatsapp2|telegram|textos)", self.path)
         if not match:
             return self.send_json(404, {"error": "not_found"})
