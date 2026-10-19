@@ -379,7 +379,7 @@ app.get('/api/apps', requireAuth(), asyncRoute(async (_request, response) => {
 }));
 
 app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
-  if (!['whatsapp', 'telegram', 'textos'].includes(request.params.service)) {
+  if (!['whatsapp', 'whatsapp2', 'telegram', 'textos'].includes(request.params.service)) {
     return response.status(404).json({ error: 'Aplicación no disponible.' });
   }
   const control = await controlState(request.user.id);

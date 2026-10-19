@@ -27,6 +27,8 @@ restore_volume() {
 
 echo 'Restoring Chromium profile…'
 restic dump --tag chromium-profile "${RESTORE_CHROMIUM_SNAPSHOT:-latest}" chromium-profile.tar.gz | restore_volume chromium-profile
+echo 'Restoring WhatsApp 2 Chromium profile…'
+restic dump --tag chromium-whatsapp-2-profile "${RESTORE_CHROMIUM_WHATSAPP_2_SNAPSHOT:-latest}" chromium-whatsapp-2-profile.tar.gz | restore_volume chromium-whatsapp-2-profile
 echo 'Restoring image library…'
 restic dump --tag media "${RESTORE_MEDIA_SNAPSHOT:-latest}" shared-images.tar.gz | restore_volume media-data
 echo 'Restoring Caddy state…'

@@ -212,6 +212,8 @@ test('local MVP integration', async (context) => {
       await expectStatus('/api/apps/telegram/activate', 409, { method: 'POST', cookie: operatorCookie });
       const activated = await expectStatus('/api/apps/telegram/activate', 200, { method: 'POST', cookie: adminCookie });
       assert.equal(activated.payload.active, 'telegram');
+      const secondWhatsApp = await expectStatus('/api/apps/whatsapp2/activate', 200, { method: 'POST', cookie: adminCookie });
+      assert.equal(secondWhatsApp.payload.active, 'whatsapp2');
     });
 
     await context.test('operators upload images but only admins delete them', async () => {
@@ -252,7 +254,7 @@ test('local MVP integration', async (context) => {
         await request(`/api/images/${uploadedImageId}`, { method: 'DELETE', cookie: adminCookie }).catch(() => {});
       }
       await request('/api/control/takeover', { method: 'POST', cookie: adminCookie }).catch(() => {});
-      if (['whatsapp', 'telegram', 'textos'].includes(initialApp)) {
+      if (['whatsapp', 'whatsapp2', 'telegram', 'textos'].includes(initialApp)) {
         await request(`/api/apps/${initialApp}/activate`, { method: 'POST', cookie: adminCookie }).catch(() => {});
       }
       await request('/api/control/release', { method: 'POST', cookie: adminCookie }).catch(() => {});

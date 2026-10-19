@@ -82,12 +82,13 @@ services:
       DESKTOP_CONTROL_TOKEN: ${DESKTOP_CONTROL_TOKEN}
     volumes:
       - chromium-profile:/data/chromium
+      - chromium-whatsapp-2-profile:/data/chromium-whatsapp-2
       - media-data:/shared/images:ro
     networks:
       - remote-desktop
       - browser-egress
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/vnc.pid) && kill -0 $$(cat /tmp/openbox.pid) && kill -0 $$(cat /tmp/chromium.pid) && kill -0 $$(cat /tmp/watchdog.pid) && kill -0 $$(cat /tmp/window-api.pid)"]
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/vnc.pid) && kill -0 $$(cat /tmp/openbox.pid) && kill -0 $$(cat /tmp/chromium.pid) && kill -0 $$(cat /tmp/chromium-whatsapp2.pid) && test -s /tmp/whatsapp2.window && kill -0 $$(cat /tmp/watchdog.pid) && kill -0 $$(cat /tmp/window-api.pid)"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -124,4 +125,5 @@ volumes:
   caddy-config:
   postgres-data:
   chromium-profile:
+  chromium-whatsapp-2-profile:
   media-data:

@@ -31,6 +31,11 @@ docker run --rm -v "${project_name}_chromium-profile:/source:ro" alpine:3.20 \
   tar -C /source -czf - . \
   | restic backup --stdin --stdin-filename chromium-profile.tar.gz --tag "${project_name}" --tag chromium-profile
 
+echo 'Backing up WhatsApp 2 Chromium profile…'
+docker run --rm -v "${project_name}_chromium-whatsapp-2-profile:/source:ro" alpine:3.20 \
+  tar -C /source -czf - . \
+  | restic backup --stdin --stdin-filename chromium-whatsapp-2-profile.tar.gz --tag "${project_name}" --tag chromium-whatsapp-2-profile
+
 echo 'Backing up shared image library…'
 docker run --rm -v "${project_name}_media-data:/source:ro" alpine:3.20 \
   tar -C /source -czf - . \
@@ -41,7 +46,7 @@ docker run --rm -v "${project_name}_caddy-data:/source:ro" alpine:3.20 \
   tar -C /source -czf - . \
   | restic backup --stdin --stdin-filename caddy-data.tar.gz --tag "${project_name}" --tag caddy
 
-for component in database chromium-profile media caddy; do
+for component in database chromium-profile chromium-whatsapp-2-profile media caddy; do
   restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune \
     --tag "${project_name},${component}"
 done

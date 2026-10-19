@@ -30,7 +30,8 @@ function showServiceMessage(message) {
 
 function renderActiveApp() {
   const apps = {
-    whatsapp: { title: 'WhatsApp', dot: 'whatsapp-dot' },
+    whatsapp: { title: 'WhatsApp 1', dot: 'whatsapp-dot' },
+    whatsapp2: { title: 'WhatsApp 2', dot: 'whatsapp2-dot' },
     telegram: { title: 'Telegram', dot: 'telegram-dot' },
     textos: { title: 'Textos', dot: 'textos-dot' }
   };

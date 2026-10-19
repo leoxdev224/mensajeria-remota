@@ -8,7 +8,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["DESKTOP_CONTROL_TOKEN"]
 PORT = int(os.environ.get("DESKTOP_CONTROL_PORT", "6081"))
-SERVICES = {"whatsapp": "whatsapp", "telegram": "telegram", "textos": "textos"}
+SERVICES = {"whatsapp": "whatsapp", "whatsapp2": None, "telegram": "telegram", "textos": "textos"}
+WHATSAPP2_WINDOW_FILE = "/tmp/whatsapp2.window"
 
 
 def window_lines():
@@ -20,10 +21,26 @@ def window_lines():
 
 
 def find_window(service):
+    lines = window_lines()
+    whatsapp2_id = None
+    try:
+        with open(WHATSAPP2_WINDOW_FILE, encoding="ascii") as tracked_window:
+            whatsapp2_id = tracked_window.read().strip().lower()
+    except OSError:
+        pass
+
+    if service == "whatsapp2":
+        if whatsapp2_id and any(line.lower().startswith(f"{whatsapp2_id} ") for line in lines):
+            return whatsapp2_id
+        return None
+
     needle = SERVICES[service]
-    for line in window_lines():
+    for line in lines:
+        window_id = line.split(None, 1)[0].lower()
+        if service == "whatsapp" and window_id == whatsapp2_id:
+            continue
         if needle in line.lower():
-            return line.split(None, 1)[0]
+            return window_id
     return None
 
 
@@ -81,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
-        match = re.fullmatch(r"/activate/(whatsapp|telegram|textos)", self.path)
+        match = re.fullmatch(r"/activate/(whatsapp|whatsapp2|telegram|textos)", self.path)
         if not match:
             return self.send_json(404, {"error": "not_found"})
         service = match.group(1)
@@ -93,4 +110,5 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

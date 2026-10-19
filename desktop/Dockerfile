@@ -20,8 +20,8 @@ RUN apt-get update \
         xauth \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10002 --shell /bin/bash browser \
-    && mkdir -p /data/chromium /shared/images /tmp/runtime-browser \
-    && chown -R browser:browser /data/chromium /tmp/runtime-browser \
+    && mkdir -p /data/chromium /data/chromium-whatsapp-2 /shared/images /tmp/runtime-browser \
+    && chown -R browser:browser /data/chromium /data/chromium-whatsapp-2 /tmp/runtime-browser \
     && chmod 700 /tmp/runtime-browser \
     && sed -i '/<\/applications>/i\  <application class="Chromium">\n    <decor>no</decor>\n    <maximized>yes</maximized>\n  </application>' /etc/xdg/openbox/rc.xml
 

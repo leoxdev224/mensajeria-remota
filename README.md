@@ -1,6 +1,6 @@
 # Sesión privada compartida de mensajería — MVP local
 
-MVP para compartir **un único perfil persistente de Chromium** que ejecuta WhatsApp Web y Telegram Web desde una VPS. Los operadores entran al panel desde su navegador; nunca reciben SSH ni acceso directo a VNC. El navegador remoto es el que se comunica con ambos servicios, por lo que la IP que observan es la de la VPS.
+MVP para compartir **dos sesiones persistentes e independientes de WhatsApp Web** y una sesión de Telegram Web desde una VPS. Los operadores entran al panel desde su navegador; nunca reciben SSH ni acceso directo a VNC. Los navegadores remotos son los que se comunican con los servicios, por lo que todos observan la IP de la VPS.
 
 > Estado: base local ejecutable. No contiene credenciales, dominio, sesiones de WhatsApp/Telegram ni servicios publicados.
 
@@ -19,14 +19,15 @@ flowchart LR
   P <--> D[(PostgreSQL\nusuarios, sesiones, auditoría)]
   P -->|WebSocket RFB filtrado\nsolo un controlador| X[Chromium en escritorio virtual]
   P -->|API interna autenticada\nselección de aplicación| X
-  X -->|dos ventanas app-mode\nun perfil persistente| W[WhatsApp Web / Telegram Web]
+  X -->|perfil principal| W1[WhatsApp 1 / Telegram / Textos]
+  X -->|segundo perfil persistente| W2[WhatsApp 2]
   P --> M[(Biblioteca de imágenes)]
   M -->|solo lectura| X
 ```
 
 La única conexión publicada por Compose es Caddy. PostgreSQL, el puerto VNC `5901` y el controlador de ventanas `6081` están en redes Docker internas y no tienen `ports:`. El contenedor de escritorio tiene además una red de egreso sin puertos publicados para que WhatsApp y Telegram alcancen Internet. El portal termina la autenticación y traduce WebSocket a VNC; cuando un usuario no posee el bloqueo, descarta los eventos RFB de teclado, puntero y portapapeles antes de que alcancen Chromium. El modo de solo vista no depende solamente de ocultar botones en el navegador.
 
-El panel usa una interfaz tipo Ferdium: WhatsApp y Telegram aparecen como servicios en una barra lateral, pero ambos son ventanas `app-mode` del mismo proceso y perfil persistente de Chromium. Cambiar de servicio solo activa la ventana correspondiente; no crea otra sesión ni expone pestañas, barra de direcciones o escritorio al usuario.
+El panel usa una interfaz tipo Ferdium. **WhatsApp 1**, Telegram y Textos son ventanas `app-mode` del perfil principal de Chromium. **WhatsApp 2** se ejecuta en un segundo proceso y perfil persistente, de modo que conserva cookies y autenticación independientes. Cambiar de servicio solo activa la ventana correspondiente; no expone pestañas, barra de direcciones o el escritorio al usuario.
 
 El servicio **Textos** abre el PDF compartido en una tercera ventana del mismo Chromium. Esto permite copiar un comentario y pegarlo en WhatsApp o Telegram dentro del mismo escritorio remoto. Las campañas de imágenes importadas aparecen en Home como **Fotos organizadas**, conservando sus carpetas originales.
 
@@ -87,7 +88,7 @@ Requisitos: Docker Desktop con Docker Compose v2 y al menos 6 GB de RAM asignada
    docker compose ps
    ```
 
-4. Abrí `http://localhost:8080`, iniciá sesión con los usuarios configurados y elegí **Tomar control**. Usá los accesos **WhatsApp** y **Telegram** de la barra de servicios para cambiar entre sus ventanas sin pestañas visibles. Para autenticar cada servicio, el admin escanea su QR o usa su método de acceso dentro de la vista remota.
+4. Abrí `http://localhost:8080`, iniciá sesión con los usuarios configurados y elegí **Tomar control**. Usá **WhatsApp 1**, **WhatsApp 2**, **Telegram** y **Textos** para cambiar de ventana. La primera vez, vinculá WhatsApp 2 escaneando su propio QR; su sesión se conservará en un volumen distinto del de WhatsApp 1.
 
 5. Probá la biblioteca: subí una imagen desde el panel. En el selector de adjunto de WhatsApp/Telegram, dentro del Chromium remoto, elegí la ruta que aparece junto a esa imagen, por ejemplo `/shared/images/3ee…​.png`.
 
@@ -99,7 +100,7 @@ docker compose logs --tail=100 portal desktop
 Invoke-WebRequest http://localhost:8080/health
 ```
 
-Los cuatro servicios deben figurar como `healthy`. Para detenerlos sin perder el perfil ni las sesiones: `docker compose down`. **No** agregues `-v` salvo que quieras borrar deliberadamente base de datos, perfil Chromium e imágenes.
+Los cuatro contenedores deben figurar como `healthy`. Para detenerlos sin perder los perfiles ni las sesiones: `docker compose down`. **No** agregues `-v` salvo que quieras borrar deliberadamente la base de datos, ambos perfiles Chromium y las imágenes.
 
 ## Pruebas automáticas
 
@@ -115,7 +116,7 @@ La suite de integración requiere el conjunto local activo y usa las cuentas def
 npm --prefix app run test:integration
 ```
 
-La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp/Telegram, enrolamiento MFA con QR, códigos de recuperación y permisos/búsqueda/etiquetas de la biblioteca. Crea una imagen PNG mínima y elimina todos sus datos temporales al terminar. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`; para un admin que ya tenga MFA también podés definir `TEST_ADMIN_TOTP_SECRET`.
+La suite comprueba salud, autenticación, roles, control exclusivo, toma forzada por el admin, selección de WhatsApp 1/2 y Telegram, enrolamiento MFA con QR, códigos de recuperación y permisos/búsqueda/etiquetas de la biblioteca. Crea una imagen PNG mínima y elimina todos sus datos temporales al terminar. Solo quedan los registros de auditoría esperables de la prueba. Si las credenciales bootstrap fueron cambiadas, definí `TEST_ADMIN_USERNAME`, `TEST_ADMIN_PASSWORD`, `TEST_OPERATOR_USERNAME` y `TEST_OPERATOR_PASSWORD` en el `.env`; para un admin que ya tenga MFA también podés definir `TEST_ADMIN_TOTP_SECRET`.
 
 El workflow de GitHub Actions ejecuta pruebas, `npm audit`, validación de Compose y build de imágenes. Está preparado en el repositorio, pero no publica ni despliega nada.
 
@@ -130,7 +131,7 @@ El workflow de GitHub Actions ejecuta pruebas, `npm audit`, validación de Compo
 - La biblioteca aplica cuota total y límite de archivos, permite buscar por nombre/etiqueta y admite hasta diez etiquetas normalizadas por imagen.
 - La biblioteca se monta en el escritorio como `:ro`. Chromium puede leer archivos seleccionados, pero no puede alterar el volumen de medios directamente.
 - VNC usa `SecurityTypes None` **únicamente dentro de la red Docker interna**. Nunca expongas el puerto 5901, ni publiques el contenedor `desktop`.
-- El controlador de ventanas escucha en `6081` solo dentro de Docker, exige un token compartido con el portal y permite activar exclusivamente WhatsApp o Telegram. No publiques ese puerto.
+- El controlador de ventanas escucha en `6081` solo dentro de Docker, exige un token compartido con el portal y permite activar exclusivamente WhatsApp 1, WhatsApp 2, Telegram o Textos. No publiques ese puerto.
 - Chromium se ejecuta con `--no-sandbox` porque la variante setuid/namespaces fue probada y el kernel la bloqueó dentro del contenedor. No se concede `SYS_ADMIN`: el contenedor continúa sin privilegios y aislado por Docker. Antes de producción conviene evaluar una imagen de navegador endurecida o un perfil específicamente diseñado para reactivar el sandbox interno.
 
 ## Despliegue posterior en Ubuntu 24.04
@@ -165,7 +166,7 @@ No uses Vercel para este proyecto: el perfil de Chromium, el escritorio virtual 
 
 ## Backups cifrados
 
-El script incluido transmite copias de PostgreSQL, perfil de Chromium, medios y estado TLS directamente a un repositorio [restic](https://restic.net/); restic cifra los datos en el origen. En la VPS instalá restic y configurá un destino privado compatible (S3, B2, SFTP, etc.) y su contraseña fuera del repositorio:
+El script incluido transmite copias de PostgreSQL, ambos perfiles de Chromium, medios y estado TLS directamente a un repositorio [restic](https://restic.net/); restic cifra los datos en el origen. En la VPS instalá restic y configurá un destino privado compatible (S3, B2, SFTP, etc.) y su contraseña fuera del repositorio:
 
 ```bash
 export RESTIC_REPOSITORY='s3:s3.amazonaws.com/mi-bucket-privado/mensajeria'
@@ -188,7 +189,7 @@ Guardá `RESTIC_REPOSITORY` y `RESTIC_PASSWORD_FILE` con permisos restrictivos e
 
 ### Restauración de emergencia
 
-`scripts/restore.sh` sobrescribe base, perfil y volúmenes; por eso exige la confirmación exacta `RESTORE_CONFIRM=shared-messenger-restore`. Ejecutalo solamente en una VPS nueva o aislada, con el mismo `.env` y el repositorio restic configurado:
+`scripts/restore.sh` sobrescribe base, perfiles y volúmenes; por eso exige la confirmación exacta `RESTORE_CONFIRM=shared-messenger-restore`. Ejecutalo solamente en una VPS nueva o aislada, con el mismo `.env` y el repositorio restic configurado:
 
 ```bash
 export RESTORE_CONFIRM=shared-messenger-restore
@@ -196,7 +197,7 @@ sh scripts/restore.sh
 sh scripts/healthcheck.sh
 ```
 
-Podés fijar snapshots concretos con `RESTORE_DATABASE_SNAPSHOT`, `RESTORE_CHROMIUM_SNAPSHOT`, `RESTORE_MEDIA_SNAPSHOT` y `RESTORE_CADDY_SNAPSHOT`; si se omiten, usa el último snapshot de cada componente. Practicá y documentá una restauración aislada antes de trabajar con cuentas reales. Protegé también la contraseña de restic, el acceso al destino y `DATA_ENCRYPTION_KEY`: sin esta última no se pueden descifrar los secretos MFA restaurados.
+Podés fijar snapshots concretos con `RESTORE_DATABASE_SNAPSHOT`, `RESTORE_CHROMIUM_SNAPSHOT`, `RESTORE_CHROMIUM_WHATSAPP_2_SNAPSHOT`, `RESTORE_MEDIA_SNAPSHOT` y `RESTORE_CADDY_SNAPSHOT`; si se omiten, usa el último snapshot de cada componente. Practicá y documentá una restauración aislada antes de trabajar con cuentas reales. Protegé también la contraseña de restic, el acceso al destino y `DATA_ENCRYPTION_KEY`: sin esta última no se pueden descifrar los secretos MFA restaurados.
 
 ## Límites del MVP y siguientes pasos recomendados
 

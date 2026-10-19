@@ -63,6 +63,8 @@ systemctl reload nginx
 
 Abrí `https://panel.tudominio.com`, iniciá sesión y cambiá las contraseñas bootstrap desde la administración. Activá MFA para el admin.
 
+El panel ofrece **WhatsApp 1** y **WhatsApp 2**. La cuenta existente permanece en WhatsApp 1; al abrir WhatsApp 2 por primera vez, escaneá el QR de la segunda cuenta. Cada una usa su propio perfil y volumen persistente, aunque ambas salen por la misma IP de la VPS.
+
 ## Importar fotos organizadas y el PDF de textos
 
 Copiá los cuatro ZIP y `TEXTOS (1).pdf` a `/root/mensajeria-import/` sin cambiar sus nombres. El importador valida las rutas, exige exactamente las 185 imágenes esperadas, conserva sus cuatro carpetas y guarda el PDF en el volumen privado:
@@ -84,4 +86,4 @@ docker compose -f docker-compose.yml -f docker-compose.hostinger.yml logs --tail
 docker compose -f docker-compose.yml -f docker-compose.hostinger.yml restart portal desktop
 ```
 
-Para actualizar, extraé un paquete nuevo en una ruta temporal, conservá el `.env` y los volúmenes Docker, y ejecutá nuevamente `up -d --build`. No uses `docker compose down -v`: eliminaría base de datos, perfil de Chromium e imágenes.
+Para actualizar, extraé un paquete nuevo en una ruta temporal, conservá el `.env` y los volúmenes Docker, y ejecutá nuevamente `up -d --build`. No uses `docker compose down -v`: eliminaría la base de datos, ambos perfiles de Chromium y las imágenes.

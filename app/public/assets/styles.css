@@ -47,6 +47,7 @@ input:focus,select:focus { border-color:var(--green); box-shadow:0 0 0 3px #65ef
 .service-button.active::before { content:""; position:absolute; left:-.58rem; top:25%; width:.2rem; height:50%; border-radius:0 .2rem .2rem 0; background:var(--green); }
 .service-glyph,.tool-glyph { display:grid; place-items:center; width:2.25rem; height:2.25rem; border-radius:.78rem; color:white; font-size:.7rem; font-weight:900; letter-spacing:-.03em; }
 .whatsapp-glyph { background:linear-gradient(145deg,#35d882,#168c57); }
+.whatsapp2-glyph { background:linear-gradient(145deg,#54e59a,#0f7044); }
 .telegram-glyph { background:linear-gradient(145deg,#4eb9ef,#2583c6); }
 .textos-glyph { background:linear-gradient(145deg,#f49d65,#b6532f); font-size:.58rem; }
 .tool-glyph { color:#cce2d8; background:#20322d; font-size:1.05rem; }
@@ -58,6 +59,7 @@ input:focus,select:focus { border-color:var(--green); box-shadow:0 0 0 3px #65ef
 .service-heading { display:flex; align-items:center; gap:.8rem; }
 .active-app-dot { width:.75rem; height:.75rem; border-radius:50%; box-shadow:0 0 0 .35rem #35d88218; }
 .whatsapp-dot { background:#35d882; }
+.whatsapp2-dot { background:#54e59a; box-shadow:0 0 0 .35rem #54e59a18; }
 .telegram-dot { background:#43aee8; box-shadow:0 0 0 .35rem #43aee818; }
 .textos-dot { background:#f08b52; box-shadow:0 0 0 .35rem #f08b5218; }
 .session-controls { display:flex; align-items:center; justify-content:flex-end; gap:1rem; }
@@ -134,10 +136,10 @@ code { color:#9dd8bd; font-size:.64rem; }
 }
 @media (max-width:700px) {
   .messenger-shell { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) 4.6rem; }
-  .service-rail { grid-row:2; flex-direction:row; align-items:center; padding:.35rem .5rem; border-top:1px solid var(--line); border-right:0; }
+  .service-rail { grid-row:2; flex-direction:row; align-items:center; overflow-x:auto; padding:.35rem .5rem; border-top:1px solid var(--line); border-right:0; }
   .rail-brand,.rail-identity { display:none; }
-  .service-list,.rail-tools { flex-direction:row; margin:0; }
-  .rail-tools { margin-left:auto; }
+  .service-list,.rail-tools { flex:none; flex-direction:row; margin:0; }
+  .rail-tools { margin-left:.4rem; }
   .service-button { width:4rem; padding:.25rem; }
   .service-button.active::before { left:25%; top:auto; bottom:-.35rem; width:50%; height:.18rem; border-radius:.2rem .2rem 0 0; }
   .service-button > span:last-child { font-size:.55rem; }
