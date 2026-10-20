@@ -64,7 +64,7 @@ export async function authenticateRequest(request) {
     if (typeof claims.sub !== 'string' || typeof claims.sid !== 'string') return null;
     const result = await pool.query(
       `SELECT u.id, u.username, u.role, u.enabled,
-              s.id AS session_id, s.expires_at
+              s.id AS session_id, s.expires_at, s.last_seen_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > NOW()`,
@@ -72,7 +72,7 @@ export async function authenticateRequest(request) {
     );
     const user = result.rows[0];
     if (!user || !user.enabled) return null;
-    await pool.query(
+    if (!user.last_seen_at || new Date(user.last_seen_at).getTime() < Date.now() - 60_000) await pool.query(
       "UPDATE sessions SET last_seen_at = NOW() WHERE id = $1 AND last_seen_at < NOW() - INTERVAL '1 minute'",
       [user.session_id]
     );

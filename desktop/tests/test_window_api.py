@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, mock_open
 
 os.environ.setdefault("DESKTOP_CONTROL_TOKEN", "test-only-desktop-token")
 spec = importlib.util.spec_from_file_location("window_api", Path(__file__).parents[1] / "window-api.py")
@@ -17,6 +17,20 @@ NEW_PDF = "0x00400012 0 shared_images_documentos_TEXTOS.pdf.Chromium host TEXTOS
 
 
 class ReopenTextsTests(unittest.TestCase):
+    def test_status_uses_one_window_snapshot_and_one_active_window_query(self):
+        lines = "\n".join([WHATSAPP, PDF, "0x00c00002 0 web.whatsapp.com.Chromium host WhatsApp Publi"])
+        response = []
+        handler = SimpleNamespace(path="/status", authorized=lambda: True,
+                                  send_json=lambda status, body: response.append((status, body)))
+        def run(command, **_kwargs):
+            return SimpleNamespace(stdout=lines if command[0] == "wmctrl" else "_NET_ACTIVE_WINDOW: 0x0040000f")
+        with patch.object(api.subprocess, "run", side_effect=run) as commands, patch("builtins.open", mock_open(read_data="0x00c00002")) as tracked:
+            api.Handler.do_GET(handler)
+        self.assertEqual(commands.call_count, 2)
+        self.assertEqual(tracked.call_count, 1)
+        self.assertEqual(response[0][1]["active"], "textos")
+        self.assertTrue(response[0][1]["available"]["whatsapp2"])
+
     def test_identifies_pdf_by_class_not_title(self):
         self.assertEqual(api.text_window_ids([WHATSAPP, PDF]), ["0x0040000f"])
 

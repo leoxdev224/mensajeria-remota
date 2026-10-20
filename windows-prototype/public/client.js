@@ -136,13 +136,18 @@ async function loadMedia() {
 
 document.querySelector('#upload-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  const element = event.currentTarget;
+  const button = element.querySelector('button');
+  if (button.disabled) return;
+  const form = new FormData(element);
+  button.disabled = true;
   try {
     await api('/api/media', { method: 'POST', body: form });
-    event.currentTarget.reset();
+    element.reset();
     showNotice('Imagen agregada a la biblioteca local.');
     await loadMedia();
   } catch (error) { showNotice(error.message, true); }
+  finally { button.disabled = false; }
 });
 document.querySelector('#refresh-media').addEventListener('click', loadMedia);
 

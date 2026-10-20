@@ -45,6 +45,14 @@ esac
 STUB
 chmod 700 "$fixture/bin/docker"
 export PATH="$fixture/bin:$PATH"
+real_restic="$(command -v restic)"
+export REAL_RESTIC="$real_restic"
+cat > "$fixture/bin/restic" <<'RESTIC_STUB'
+#!/bin/bash
+printf 'RESTIC %s\n' "$*" >> "$TRACE"
+exec "$REAL_RESTIC" "$@"
+RESTIC_STUB
+chmod 700 "$fixture/bin/restic"
 cd "$fixture/project"
 restic init --quiet
 
@@ -63,6 +71,13 @@ echo 'PASS: failed volume export creates no snapshot'
 
 # Success must be one encrypted bundle with all mutually consistent components.
 bash "$repo/scripts/backup.sh" > "$fixture/backup.log" 2>&1
+python3 - "$TRACE" <<'PY'
+import pathlib,sys
+lines=pathlib.Path(sys.argv[1]).read_text().splitlines()
+backup=next(i for i,line in enumerate(lines) if line.startswith('RESTIC backup '))
+starts=[i for i,line in enumerate(lines) if 'start portal desktop' in line]
+assert starts and starts[-1]<backup, 'services must resume before remote backup/prune/check'
+PY
 restic snapshots --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 1'
 good_snapshot="$(restic snapshots --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
 bash "$repo/scripts/restore.sh" > "$fixture/restore.log" 2>&1
@@ -79,7 +94,7 @@ printf 'corrupt bundle' | restic backup --quiet --stdin --stdin-filename bundle.
 if bash "$repo/scripts/restore.sh" > "$fixture/invalid.log" 2>&1; then
   echo 'FAIL: corrupt backup accepted' >&2; exit 1
 fi
-[ ! -s "$TRACE" ]
+! grep -Eq '^(compose|volume|run) ' "$TRACE"
 echo 'PASS: corrupt snapshot causes no Docker mutations'
 
 # The validator must reject crafted links even when outer gzip/tar are valid.

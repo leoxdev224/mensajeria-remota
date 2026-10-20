@@ -127,6 +127,8 @@ La suite comprueba salud, acceso con usuario y contraseña, roles, control exclu
 
 El workflow ejecuta pruebas, `npm audit`, Compose, build, integración con contenedores y pruebas de backup. No publica ni despliega nada. La matriz de correcciones de los diez hallazgos está en [SECURITY.md](./SECURITY.md).
 
+Las diez mejoras de rendimiento y reducción de duplicación están documentadas en [PERFORMANCE.md](./PERFORMANCE.md): biblioteca bajo demanda y paginada, miniaturas, cachés acotados, formularios seguros frente a dobles envíos, polling compartido, listas incrementales y recursos versionados. Las comprobaciones de sesión, roles, control y cuota real no se sustituyen por cachés.
+
 ## Seguridad implementada en el MVP
 
 - Contraseñas con bcrypt (coste 12), cookies HTTP-only `SameSite=Strict`, JWT firmado con registro de sesión en PostgreSQL y vencimiento configurable (8 h por defecto).
@@ -184,7 +186,7 @@ restic init  # Solo para un repositorio nuevo.
 bash scripts/backup.sh
 ```
 
-Durante la copia se detienen portal y escritorio, y se reinician incluso si falla un productor. No se crea un snapshot si falla `pg_dump` o una exportación de volumen. La retención es 7 diarias, 4 semanales y 6 mensuales del paquete completo. Se verifica una parte del repositorio (`RESTIC_CHECK_SUBSET`). Por defecto usa el overlay Hostinger; para Caddy exclusivo definí `DEPLOYMENT_MODE=standalone`, y para desarrollo `DEPLOYMENT_MODE=local`. El proyecto predeterminado es `shared-messenger`.
+Durante la captura coherente local se detienen portal y escritorio, y se reinician incluso si falla un productor. Vuelven a arrancar antes de empaquetar y enviar el backup: el tiempo de subida, poda o verificación remota no prolonga la pausa. No se crea un snapshot si falla `pg_dump` o una exportación de volumen. La retención es 7 diarias, 4 semanales y 6 mensuales del paquete completo. Se verifica una parte del repositorio (`RESTIC_CHECK_SUBSET`). Por defecto usa el overlay Hostinger; para Caddy exclusivo definí `DEPLOYMENT_MODE=standalone`, y para desarrollo `DEPLOYMENT_MODE=local`. El proyecto predeterminado es `shared-messenger`.
 
 En Ubuntu, copiá las unidades incluidas y activá los timers:
 

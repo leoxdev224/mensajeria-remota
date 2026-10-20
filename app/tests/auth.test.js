@@ -63,3 +63,21 @@ test('client-injected leftmost IP does not override the trusted proxy hop', () =
   request.headers['x-forwarded-for'] = '198.51.100.99, 203.0.113.5';
   assert.equal(getClientIp(request), '203.0.113.5');
 });
+
+test('recent last_seen avoids an UPDATE without caching authorization', async () => {
+  const calls = [];
+  mock.method(pool, 'query', async sql => { calls.push(sql); return { rows: [{ ...user, session_id: 'session-id', last_seen_at: new Date() }] }; });
+  const headers = { cookie: `shared_messenger_session=${createSessionToken(user, 'session-id')}` };
+  await authenticateRequest({ headers });
+  await authenticateRequest({ headers });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(sql => sql.includes('SELECT')));
+});
+
+test('old last_seen is touched with the existing atomic database condition', async () => {
+  const calls = [];
+  mock.method(pool, 'query', async sql => { calls.push(sql); return { rows: [{ ...user, session_id: 'session-id', last_seen_at: new Date(Date.now() - 120000) }] }; });
+  await authenticateRequest({ headers: { cookie: `shared_messenger_session=${createSessionToken(user, 'session-id')}` } });
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /UPDATE sessions.*last_seen_at/s);
+});

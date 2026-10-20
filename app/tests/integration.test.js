@@ -178,6 +178,11 @@ test('local MVP integration', async (context) => {
       const search = await expectStatus('/api/images?q=integration', 200, { cookie: operatorCookie });
       assert.ok(search.payload.images.some((image) => image.id === uploadedImageId));
       assert.ok(search.payload.usage.maxBytes > 0);
+      assert.equal(search.payload.pagination.pageSize, 50);
+      assert.equal(search.payload.pagination.page, 1);
+      assert.equal(search.response.headers.get('cache-control'), 'no-store');
+      await expectStatus('/api/images?page=0', 400, { cookie: operatorCookie });
+      await expectStatus('/api/images?page=not-a-number', 400, { cookie: operatorCookie });
 
       await expectStatus(`/api/images/${uploadedImageId}`, 204, {
         method: 'PATCH',
@@ -187,9 +192,33 @@ test('local MVP integration', async (context) => {
 
       const content = await expectStatus(`/api/images/${uploadedImageId}/content`, 200, { cookie: operatorCookie });
       assert.equal(content.response.headers.get('content-type'), 'image/webp');
+      const thumbnail = await expectStatus(`/api/images/${uploadedImageId}/content?thumbnail=1`, 200, { cookie: operatorCookie });
+      assert.equal(thumbnail.response.headers.get('content-type'), 'image/webp');
+      assert.equal(thumbnail.response.headers.get('cache-control'), 'no-store');
+      await expectStatus(`/api/images/${uploadedImageId}/content?thumbnail=1`, 401);
       await expectStatus(`/api/images/${uploadedImageId}`, 403, { method: 'DELETE', cookie: operatorCookie });
       await expectStatus(`/api/images/${uploadedImageId}`, 204, { method: 'DELETE', cookie: adminCookie });
       uploadedImageId = null;
+    });
+
+    await context.test('only versioned static code is immutable; HTML and APIs remain no-store', async () => {
+      const loginPage = await fetch(`${baseUrl}/login`);
+      assert.equal(loginPage.headers.get('cache-control'), 'no-store');
+      const html = await loginPage.text();
+      const assetPath = html.match(/src="(\/assets\/login\.js\?v=[a-f0-9]+)"/)[1];
+      const asset = await fetch(`${baseUrl}${assetPath}`);
+      assert.match(asset.headers.get('cache-control'), /public.*immutable/);
+      const unversioned = await fetch(`${baseUrl}/assets/login.js`);
+      assert.match(unversioned.headers.get('cache-control'), /must-revalidate/);
+      // Explicit revalidation: Node fetch otherwise injects no-cache for a
+      // conditional request and deliberately bypasses Express's fresh check.
+      const notModified = await fetch(`${baseUrl}${assetPath}`, { headers: { 'If-None-Match': asset.headers.get('etag'), 'Cache-Control': 'max-age=0' } });
+      assert.equal(notModified.status, 304);
+      const remoteSource = await (await fetch(`${baseUrl}/assets/remote.js`)).text();
+      const vendorPath = remoteSource.match(/from '(\/vendor\/novnc-[^']+)'/)[1];
+      await expectStatus(vendorPath, 401);
+      const vendor = await expectStatus(vendorPath, 200, { cookie: operatorCookie });
+      assert.match(vendor.response.headers.get('cache-control'), /private.*immutable/);
     });
 
     await context.test('cashiers can answer WhatsApp Publi and access Textos; publicist is not a role', async () => {

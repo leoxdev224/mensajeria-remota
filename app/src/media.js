@@ -5,9 +5,54 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { pool } from './db.js';
 import { config } from './config.js';
+import { SnapshotCache } from './cache.js';
 
 export const mediaDirectoryFor = () => '/data/media';
 const staging = '/tmp/portal-uploads';
+const usageCache = new SnapshotCache(3000);
+export const cachedLibraryUsage = directory => usageCache.get(directory, () => libraryUsage(directory));
+export const invalidateLibraryUsage = () => usageCache.invalidate(mediaDirectoryFor());
+const thumbnails = new Map();
+const thumbnailPending = new Map();
+let thumbnailBytes = 0;
+let thumbnailRunning = 0;
+const thumbnailWaiters = [];
+function rememberThumbnail(name, buffer) {
+  const old = thumbnails.get(name);
+  if (old) thumbnailBytes -= old.length;
+  thumbnails.delete(name);
+  thumbnails.set(name, buffer); thumbnailBytes += buffer.length;
+  while (thumbnails.size > 128 || thumbnailBytes > 8 * 1024 * 1024) {
+    const first = thumbnails.keys().next().value;
+    thumbnailBytes -= thumbnails.get(first).length; thumbnails.delete(first);
+  }
+  return buffer;
+}
+function forgetThumbnail(name) {
+  const old = thumbnails.get(name);
+  if (old) { thumbnailBytes -= old.length; thumbnails.delete(name); }
+}
+async function thumbnailSlot() {
+  if (thumbnailRunning >= 2) {
+    if (thumbnailWaiters.length >= 32) { const error = new Error('Demasiadas miniaturas pendientes.'); error.status = 429; throw error; }
+    await new Promise(resolve => thumbnailWaiters.push(resolve));
+  } else thumbnailRunning++;
+  return () => { const next = thumbnailWaiters.shift(); if (next) next(); else thumbnailRunning--; };
+}
+export async function imageThumbnail(directory, name) {
+  if (thumbnails.has(name)) return rememberThumbnail(name, thumbnails.get(name));
+  if (thumbnailPending.has(name)) return thumbnailPending.get(name);
+  const pending = (async () => {
+    const release = await thumbnailSlot();
+    try {
+      const buffer = await sharp(path.join(directory, name), { limitInputPixels: config.maxImagePixels })
+        .timeout({ seconds: 4 }).rotate().resize(104, 104, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 70 }).toBuffer();
+      return rememberThumbnail(name, buffer);
+    } finally { release(); }
+  })();
+  thumbnailPending.set(name, pending);
+  try { return await pending; } finally { thumbnailPending.delete(name); }
+}
 sharp.concurrency(1);
 sharp.cache({ memory: 32, files: 0, items: 32 });
 let uploads = 0;
@@ -44,14 +89,18 @@ export const upload = multer({
 });
 
 // Count the physical library, including imported campaigns and PDFs. Symlinks
-// are never followed. This traversal is serialized with all library mutations.
+// are never followed. Mutations call this fresh under the database lock;
+// only the displayed usage may use the short-lived snapshot above.
 export async function libraryUsage(directory) {
   let bytes = 0; let count = 0;
   async function visit(root) {
     for (const entry of await fs.readdir(root, { withFileTypes: true })) {
       const file = path.join(root, entry.name);
       if (entry.isDirectory()) await visit(file);
-      else if (entry.isFile()) { bytes += (await fs.stat(file)).size; count++; }
+      else if (entry.isFile()) {
+        const stat = await fs.stat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+        if (stat) { bytes += stat.size; count++; }
+      }
     }
   }
   await fs.mkdir(directory, { recursive: true });
@@ -67,7 +116,6 @@ export async function saveImage(request, workspace, tags) {
   let committed = false;
   let client;
   try {
-    client = await pool.connect();
     const input = sharp(file.path, { animated: true, limitInputPixels: config.maxImagePixels, failOn: 'warning' });
     const info = await input.metadata();
     const formats = { 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -77,6 +125,7 @@ export async function saveImage(request, workspace, tags) {
     await input.timeout({ seconds: 8 }).webp({ quality: 90 }).toFile(temporary);
     const bytes = (await fs.stat(temporary)).size;
     if (bytes > config.maxUploadMb * 1024 * 1024) { const error = new Error('La imagen procesada supera el máximo permitido.'); error.status = 400; throw error; }
+    client = await pool.connect();
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`media:${workspace}`]);
     const usage = await libraryUsage(directory);
@@ -92,6 +141,10 @@ export async function saveImage(request, workspace, tags) {
     await client.query('INSERT INTO media_files (id, original_name, stored_name, mime_type, bytes, tags, uploaded_by, workspace) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [id, originalName, storedName, 'image/webp', bytes, tags, request.user.id, workspace]);
     await client.query('COMMIT');
     committed = true;
+    client.release(); client = null;
+    invalidateLibraryUsage();
+    // Warm the bounded cache outside the transaction; originals remain intact.
+    await imageThumbnail(directory, storedName).catch(() => {});
     return { id, originalName, storedName, tags, remotePath: `/shared/images/${storedName}` };
   } catch (error) {
     await client?.query('ROLLBACK').catch(() => {});
@@ -138,6 +191,7 @@ export async function recoverMedia() {
       }
     }
     await client.query('COMMIT');
+    invalidateLibraryUsage();
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
   finally { client.release(); }
 }
@@ -160,6 +214,7 @@ export async function deleteImage(id, workspace) {
     try { await fs.rename(original, trash); } catch (error) { if (error.code !== 'ENOENT') throw error; trash = null; }
     await client.query('DELETE FROM media_files WHERE id=$1 AND workspace=$2', [id, workspace]);
     await client.query('COMMIT'); committed = true;
+    invalidateLibraryUsage(); forgetThumbnail(image.stored_name);
     if (trash) await fs.unlink(trash).catch(error => console.error('Deferred media cleanup:', error.code));
     return image;
   } catch (error) {

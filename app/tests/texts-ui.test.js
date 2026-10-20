@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { runFormAction, createPoller, renderKeyed } from '../public/assets/ui-utils.js';
 
 const fullSource = await fs.readFile(new URL('../public/assets/app.js', import.meta.url), 'utf8');
-const source = fullSource.slice(0, fullSource.lastIndexOf('\nboot().catch'));
+const source = fullSource.slice(0, fullSource.lastIndexOf('\nboot().catch')).replace(/^import .*;\r?\n/gm, '');
 function setup(fetch) {
   const elements = new Map();
   const element = selector => {
@@ -12,9 +13,10 @@ function setup(fetch) {
       addEventListener(event, handler) { this.listeners[event] = handler; }, classList: { toggle() {} }, setAttribute() {} });
     return elements.get(selector);
   };
-  const context = vm.createContext({ URL, FormData, fetch, setTimeout() {},
+  const context = vm.createContext({ URL, FormData, fetch, runFormAction, createPoller, renderKeyed, setTimeout() {},
+    window: { addEventListener() {} },
     location: { origin: 'http://review.local', assign() {} },
-    document: { querySelector: element, querySelectorAll: () => [] } });
+    document: { querySelector: element, querySelectorAll: () => [], addEventListener() {} } });
   vm.runInContext(`${source}\nglobalThis.fixture = { state, renderControl };`, context);
   context.fixture.state.user = { role: 'cashier', services: { textos: { workspace: 'main' } } };
   return { ...context.fixture, button: element('#reopen-texts'), element };

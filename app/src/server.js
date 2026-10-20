@@ -23,11 +23,14 @@ import { audit } from './audit.js';
 import { ROLES, SERVICES, canAccessWorkspace, defaultWorkspace, allowedServices, normalizeUuid, validPassword } from './access.js';
 import { allowLogin, clearAccountAttempts } from './throttle.js';
 import { RemoteGateway } from './remote-gateway.js';
-import { mediaDirectoryFor, libraryUsage, limitUploads, upload, saveImage, deleteImage, recoverMedia, cleanupStaging } from './media.js';
+import { mediaDirectoryFor, cachedLibraryUsage, imageThumbnail, limitUploads, upload, saveImage, deleteImage, recoverMedia, cleanupStaging } from './media.js';
+import { loadAssets } from './assets.js';
 
 const app = express();
 const server = http.createServer(app);
 const publicDirectory = path.resolve('/opt/portal/public');
+const vendorDirectory = '/opt/portal/node_modules/@novnc/novnc';
+let site;
 
 app.set('trust proxy', config.trustedProxyHops);
 server.headersTimeout = 15000;
@@ -135,13 +138,26 @@ app.get('/', asyncRoute(async (request, response) => {
   const user = await authenticateRequest(request);
   response.redirect(user ? '/app' : '/login');
 }));
-app.get('/login', (_request, response) => response.sendFile(path.join(publicDirectory, 'login.html')));
-app.get('/app', requirePageAuth, (_request, response) => response.sendFile(path.join(publicDirectory, 'app.html')));
+app.get('/login', (_request, response) => response.type('html').send(site.pages.login));
+app.get('/app', requirePageAuth, (_request, response) => response.type('html').send(site.pages.app));
 app.get('/remote', requirePageAuth, (request, response, next) => {
-  try { workspaceFor(request); response.sendFile(path.join(publicDirectory, 'remote.html')); } catch (error) { next(error); }
+  try { workspaceFor(request); response.type('html').send(site.pages.remote); } catch (error) { next(error); }
 });
-app.use('/assets', express.static(path.join(publicDirectory, 'assets'), { maxAge: 0 }));
-app.use('/vendor/novnc', requireAuth(), express.static(path.join('/opt/portal/node_modules/@novnc/novnc'), { maxAge: '1h' }));
+app.get('/assets/:file', (request, response) => {
+  const asset = site.assets.get(request.params.file);
+  if (!asset) return response.sendStatus(404);
+  response.type(path.extname(request.params.file)).set({ ETag: asset.etag,
+    'Cache-Control': request.query.v === site.version ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate' });
+  response.send(asset.body);
+});
+app.use('/vendor/novnc-:version', requireAuth(), (request, response, next) => {
+  if (request.params.version !== site.vendorVersion) return response.sendStatus(404);
+  next();
+}, express.static(vendorDirectory, { maxAge: '1y', immutable: true,
+  setHeaders: response => response.setHeader('Cache-Control', 'private, max-age=31536000, immutable') }));
+// Compatibility for panels which were already open before the upgrade.
+app.use('/vendor/novnc', requireAuth(), express.static(vendorDirectory, {
+  setHeaders: response => response.setHeader('Cache-Control', 'private, max-age=0, must-revalidate') }));
 
 app.post('/api/login', requireSameOrigin, asyncRoute(async (request, response) => {
   const { username, password } = request.body || {};
@@ -290,18 +306,22 @@ app.post('/api/apps/textos/reopen', requireAuth(), requireSameOrigin, asyncRoute
 app.get('/api/images', requireAuth(), asyncRoute(async (request, response) => {
   const workspace = workspaceFor(request);
   const search = String(request.query.q || '').trim().slice(0, 80);
+  const page = request.query.page === undefined ? 1 : Number(request.query.page);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 2000) return response.status(400).json({ error: 'Página no válida.' });
+  const pageSize = 50;
   const [result, usageResult] = await Promise.all([
     pool.query(
       `SELECT m.id, m.original_name, m.stored_name, m.mime_type, m.bytes, m.tags, m.created_at, u.username AS uploaded_by
        FROM media_files m JOIN users u ON u.id = m.uploaded_by
        WHERE m.workspace=$2 AND ($1 = '' OR m.original_name ILIKE '%' || $1 || '%' OR array_to_string(m.tags, ',') ILIKE '%' || $1 || '%')
-       ORDER BY m.created_at DESC LIMIT 500`,
-      [search, workspace]
+       ORDER BY m.created_at DESC, m.id DESC LIMIT $3 OFFSET $4`,
+      [search, workspace, pageSize + 1, (page - 1) * pageSize]
     ),
-    libraryUsage(mediaDirectoryFor(workspace))
+    cachedLibraryUsage(mediaDirectoryFor(workspace))
   ]);
   response.json({
-    images: result.rows,
+    images: result.rows.slice(0, pageSize),
+    pagination: { page, pageSize, hasMore: result.rows.length > pageSize },
     usage: {
       count: usageResult.count,
       bytes: usageResult.bytes,
@@ -342,6 +362,10 @@ app.get('/api/images/:id/content', requireAuth(), asyncRoute(async (request, res
   const workspace = workspaceFor(request);
   const { rows: [image] } = await pool.query('SELECT stored_name FROM media_files WHERE id=$1 AND workspace=$2', [request.params.id, workspace]);
   if (!image || !/^[a-f0-9-]+\.(?:webp|png|jpg|gif)$/.test(image.stored_name)) return response.status(404).json({ error: 'Imagen no encontrada.' });
+  if (request.query.thumbnail === '1') {
+    const thumbnail = await imageThumbnail(mediaDirectoryFor(workspace), image.stored_name);
+    return response.type('image/webp').set('X-Content-Type-Options', 'nosniff').send(thumbnail);
+  }
   response.type(path.extname(image.stored_name)).set({ 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
   response.sendFile(path.join(mediaDirectoryFor(workspace), image.stored_name));
 }));
@@ -428,6 +452,7 @@ app.use((error, _request, response, _next) => {
 });
 
 async function start() {
+  site = await loadAssets(publicDirectory, vendorDirectory);
   await recoverMedia();
   await runHousekeeping();
   setInterval(() => runHousekeeping().catch((error) => console.error('Housekeeping failed', error)), 60_000).unref();

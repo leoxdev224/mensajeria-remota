@@ -1,5 +1,15 @@
-const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', workspace: 'main', drawer: null, reopeningTexts: false };
+import { runFormAction, createPoller, renderKeyed } from './ui-utils.js';
+
+const state = { user: null, control: null, images: [], imageUsage: null, sessions: [], activeApp: 'whatsapp', workspace: 'main', drawer: null, reopeningTexts: false, imagePage: 1, imageHasMore: false, libraryLoaded: false };
 const $ = (selector) => document.querySelector(selector);
+const dateFormatter = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short' });
+let controlRequest;
+let controlCheckedAt = 0;
+let appsRequest;
+let renderedApp;
+let imageRequestId = 0;
+let imageController;
+let imageLoading = false;
 
 async function api(path, options = {}) {
   if (/^\/api\/(apps|control|images)(\/|\?|$)/.test(path)) {
@@ -11,14 +21,15 @@ async function api(path, options = {}) {
     ...options,
     headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) }
   });
-  if (response.status === 401) return location.assign('/login');
+  if (response.status === 401) { location.assign('/login'); throw new Error('Tu sesión venció.'); }
   const payload = response.status === 204 ? null : await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload?.error || 'No se pudo completar la acción.');
+  if (path.startsWith('/api/control') && typeof payload?.canControl === 'boolean') controlCheckedAt = Date.now();
   return payload;
 }
 
 function formatDate(value) {
-  return new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
+  return dateFormatter.format(new Date(value));
 }
 
 function formatBytes(value) {
@@ -34,6 +45,8 @@ function showServiceMessage(message) {
 }
 
 function renderActiveApp() {
+  if (renderedApp === state.activeApp) return;
+  renderedApp = state.activeApp;
   const apps = {
     whatsapp: { title: 'WhatsApp', dot: 'whatsapp-dot' },
     whatsapp2: { title: 'WhatsApp Publi', dot: 'whatsapp2-dot' },
@@ -51,12 +64,17 @@ function renderActiveApp() {
 }
 
 async function refreshApps() {
-  const apps = await api('/api/apps');
-  if (apps.active) state.activeApp = apps.active;
-  document.querySelectorAll('[data-service]').forEach((button) => {
-    button.disabled = apps.available?.[button.dataset.service] === false;
-  });
-  renderActiveApp();
+  if (appsRequest) return appsRequest;
+  appsRequest = (async () => {
+    const apps = await api('/api/apps');
+    if (apps.active) state.activeApp = apps.active;
+    document.querySelectorAll('[data-service]').forEach(button => {
+      const disabled = apps.available?.[button.dataset.service] === false;
+      if (button.disabled !== disabled) button.disabled = disabled;
+    });
+    renderActiveApp();
+  })();
+  try { return await appsRequest; } finally { appsRequest = null; }
 }
 
 async function activateApp(service) {
@@ -93,9 +111,12 @@ function openDrawer(name) {
   $('#drawer-title').textContent = ({ admin: 'Tu equipo', security: 'Tus accesos', library: 'Biblioteca' })[state.drawer] || 'Herramientas';
   document.querySelectorAll('[data-drawer]').forEach((button) => button.classList.toggle('active', button.dataset.drawer === state.drawer));
   if (state.drawer === 'security') refreshSecurity().catch((error) => alert(error.message));
+  if (state.drawer === 'library' && (!state.libraryLoaded || Date.now() - (state.libraryLoadedAt || 0) > 5000)) refreshImages().catch(error => alert(error.message));
+  if (state.drawer === 'admin') refreshAdmin().catch(error => alert(error.message));
 }
 
 function renderControl() {
+  publishControl();
   const control = state.control;
   const status = $('#remote-status');
   const request = $('#request-control');
@@ -122,21 +143,30 @@ function renderControl() {
   }
 }
 
+function publishControl() {
+  const frame = $('#remote-frame');
+  const fresh = Date.now() - controlCheckedAt < 6000;
+  frame?.contentWindow?.postMessage({
+    type: 'messenger-control', workspace: state.workspace,
+    control: fresh ? state.control : { canControl: false }
+  }, location.origin);
+}
+
 async function refreshControl() {
-  state.control = await api('/api/control');
-  renderControl();
+  if (controlRequest) return controlRequest;
+  controlRequest = (async () => {
+    try { state.control = await api('/api/control'); }
+    catch (error) { state.control = { canControl: false }; renderControl(); throw error; }
+    renderControl();
+  })();
+  try { return await controlRequest; } finally { controlRequest = null; }
 }
 
 function renderImages() {
   const list = $('#image-list');
-  list.innerHTML = '';
-  if (!state.images.length) {
-    list.innerHTML = '<p class="empty-state">Todavía no hay imágenes en la biblioteca.</p>';
-    return;
-  }
   const template = $('#image-template');
-  for (const image of state.images) {
-    const element = template.content.cloneNode(true);
+  renderKeyed(list, state.images, image => {
+    const element = template.content.cloneNode(true).firstElementChild;
     const preview = element.querySelector('.image-preview');
     const img = element.querySelector('img');
     const name = element.querySelector('strong');
@@ -148,7 +178,8 @@ function renderImages() {
     const editTags = element.querySelector('.edit-tags');
     const remotePath = `/shared/images/${image.stored_name}`;
     preview.href = `/api/images/${image.id}/content?workspace=${state.workspace}`;
-    img.src = preview.href;
+    img.src = preview.href + '&thumbnail=1';
+    img.loading = 'lazy'; img.decoding = 'async'; img.width = 52; img.height = 52;
     img.alt = image.original_name;
     name.textContent = image.original_name;
     meta.textContent = `${formatBytes(Number(image.bytes))} · ${image.uploaded_by} · ${formatDate(image.created_at)}`;
@@ -172,25 +203,45 @@ function renderImages() {
         try { await api(`/api/images/${image.id}`, { method: 'DELETE' }); await refreshImages(); } catch (error) { alert(error.message); }
       });
     }
-    list.append(element);
-  }
+    return element;
+  }, {
+    signature: image => JSON.stringify([state.workspace, state.user.canManageMedia, image]),
+    empty: () => { const message = document.createElement('p'); message.className = 'empty-state'; message.textContent = 'No hay imágenes para mostrar.'; return message; }
+  });
 }
 
-async function refreshImages() {
-  const query = $('#image-search')?.value.trim();
-  const result = await api(`/api/images${query ? `?q=${encodeURIComponent(query)}` : ''}`);
-  state.images = result.images;
-  state.imageUsage = result.usage;
-  if ($('#library-usage') && state.imageUsage) {
+function renderImagePagination() {
+  $('#image-page').textContent = `Página ${state.imagePage}`;
+  $('#images-previous').disabled = imageLoading || state.imagePage <= 1;
+  $('#images-next').disabled = imageLoading || !state.imageHasMore;
+  $('#image-list').setAttribute('aria-busy', String(imageLoading));
+}
+
+async function refreshImages(page = state.imagePage) {
+  imageController?.abort();
+  const controller = new AbortController(); imageController = controller;
+  const requestId = ++imageRequestId;
+  const workspace = state.workspace;
+  const query = $('#image-search')?.value.trim() || '';
+  imageLoading = true; renderImagePagination();
+  try {
+    const result = await api(`/api/images?page=${page}&q=${encodeURIComponent(query)}`, { signal: controller.signal });
+    if (requestId !== imageRequestId || workspace !== state.workspace) return;
+    state.images = result.images; state.imageUsage = result.usage;
+    state.imagePage = result.pagination.page; state.imageHasMore = result.pagination.hasMore;
+    state.libraryLoaded = true; state.libraryLoadedAt = Date.now();
     $('#library-usage').textContent = `${state.imageUsage.count}/${state.imageUsage.maxFiles} archivos · ${formatBytes(state.imageUsage.bytes)} de ${formatBytes(state.imageUsage.maxBytes)}`;
+    renderImages();
+  } catch (error) {
+    if (requestId === imageRequestId && error.name !== 'AbortError') throw error;
+  } finally {
+    if (requestId === imageRequestId) { imageLoading = false; renderImagePagination(); }
   }
-  renderImages();
 }
 
 function renderUsers(users) {
   const list = $('#user-list');
-  list.innerHTML = '';
-  for (const user of users) {
+  renderKeyed(list, users, user => {
     const row = document.createElement('div');
     row.className = 'user-row';
     const left = document.createElement('div');
@@ -228,8 +279,8 @@ function renderUsers(users) {
       actions.append(role, toggle, reset);
       row.append(actions);
     }
-    list.append(row);
-  }
+    return row;
+  });
 }
 
 function renderAudit(events) {
@@ -243,13 +294,12 @@ function renderAudit(events) {
     user_created: 'Agregó una persona al equipo', user_updated: 'Actualizó una cuenta'
   };
   const list = $('#audit-list');
-  list.innerHTML = '';
-  for (const event of events) {
+  renderKeyed(list, events, event => {
     const row = document.createElement('div');
     row.className = 'audit-row';
     row.textContent = `${formatDate(event.created_at)} · ${event.username || 'Sistema'} · ${labels[event.event_type] || event.event_type.replaceAll('_', ' ')}`;
-    list.append(row);
-  }
+    return row;
+  });
 }
 
 async function refreshAdmin() {
@@ -259,8 +309,7 @@ async function refreshAdmin() {
 
 function renderSessions() {
   const list = $('#session-list');
-  list.innerHTML = '';
-  for (const session of state.sessions) {
+  renderKeyed(list, state.sessions, session => {
     const row = document.createElement('div');
     row.className = 'session-row';
     const details = document.createElement('div');
@@ -282,8 +331,8 @@ function renderSessions() {
       });
       row.append(revoke);
     }
-    list.append(row);
-  }
+    return row;
+  });
 }
 
 async function refreshSecurity() {
@@ -329,7 +378,7 @@ $('#refresh-images').addEventListener('click', () => refreshImages().catch((erro
 let imageSearchTimer;
 $('#image-search').addEventListener('input', () => {
   clearTimeout(imageSearchTimer);
-  imageSearchTimer = setTimeout(() => refreshImages().catch((error) => alert(error.message)), 250);
+  imageSearchTimer = setTimeout(() => refreshImages(1).catch((error) => alert(error.message)), 250);
 });
 $('#refresh-admin').addEventListener('click', () => refreshAdmin().catch((error) => alert(error.message)));
 $('#refresh-security').addEventListener('click', () => refreshSecurity().catch((error) => alert(error.message)));
@@ -337,45 +386,69 @@ $('#revoke-other-sessions').addEventListener('click', async () => {
   if (!confirm('¿Cerrar todas las demás sesiones de tu cuenta?')) return;
   try { await api('/api/sessions/revoke-others', { method: 'POST' }); await refreshSecurity(); } catch (error) { alert(error.message); }
 });
-$('#upload-form').addEventListener('submit', async (event) => {
+$('#upload-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const form = event.currentTarget;
   const result = $('#upload-result');
-  const formData = new FormData(event.currentTarget);
-  result.textContent = 'Subiendo…';
   try {
-    const image = await api('/api/images', { method: 'POST', body: formData });
-    result.textContent = `Disponible en ${image.remotePath}`;
-    event.currentTarget.reset();
-    await refreshImages();
+    await runFormAction(form, async () => {
+      const formData = new FormData(form);
+      result.textContent = 'Subiendo…';
+      const image = await api('/api/images', { method: 'POST', body: formData });
+      result.textContent = `Disponible en ${image.remotePath}`;
+      form.reset(); state.libraryLoaded = false;
+      await refreshImages(1);
+    });
   } catch (error) { result.textContent = error.message; }
 });
+
 $('#logout').addEventListener('click', async () => { await api('/api/logout', { method: 'POST' }); location.assign('/login'); });
-$('#create-user-form').addEventListener('submit', async (event) => {
+$('#create-user-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const body = Object.fromEntries(new FormData(event.currentTarget));
-  try { await api('/api/admin/users', { method: 'POST', body: JSON.stringify(body) }); event.currentTarget.reset(); await refreshAdmin(); } catch (error) { alert(error.message); }
+  const form = event.currentTarget;
+  try {
+    await runFormAction(form, async () => {
+      const body = Object.fromEntries(new FormData(form));
+      await api('/api/admin/users', { method: 'POST', body: JSON.stringify(body) });
+      form.reset(); await refreshAdmin();
+    });
+  } catch (error) { alert(error.message); }
+});
+
+$('#images-previous').addEventListener('click', () => refreshImages(state.imagePage - 1).catch(error => alert(error.message)));
+$('#images-next').addEventListener('click', () => refreshImages(state.imagePage + 1).catch(error => alert(error.message)));
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || event.source !== $('#remote-frame').contentWindow) return;
+  if (event.data?.type !== 'messenger-control-request' || event.data.workspace !== state.workspace) return;
+  if (Date.now() - controlCheckedAt < 6000) publishControl();
+  else refreshControl().catch(() => {});
+});
+const pollers = [
+  createPoller(refreshControl, 2000),
+  createPoller(refreshApps, 10000, () => !document.hidden),
+  createPoller(async () => {
+    const result = await api('/api/control/heartbeat', { method: 'POST' });
+    if (!result.canControl) { state.control = { canControl: false }; renderControl(); await refreshControl(); }
+  }, 10000, () => !!state.control?.canControl)
+];
+window.addEventListener('pagehide', () => { pollers.forEach(poller => poller.stop()); imageController?.abort(); });
+window.addEventListener('pageshow', () => { if (state.user) pollers.forEach(poller => poller.start()); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.user) { refreshControl().catch(() => {}); refreshApps().catch(() => {}); }
 });
 
 async function boot() {
   const me = await api('/api/me');
-  state.user = me.user; state.control = me.control;
+  state.user = me.user; state.control = me.control; controlCheckedAt = Date.now();
   state.workspace = state.user.workspace;
   state.activeApp = 'whatsapp';
   document.querySelectorAll('[data-service]').forEach(button => { button.hidden = !state.user.services[button.dataset.service]; });
   $('#remote-frame').src = `/remote?workspace=${state.workspace}`;
   $('#identity').textContent = state.user.username;
   $('#identity-avatar').textContent = state.user.username.slice(0, 1).toUpperCase();
-  if (state.user.role === 'admin') { $('#admin-nav').hidden = false; await refreshAdmin(); }
+  if (state.user.role === 'admin') $('#admin-nav').hidden = false;
   renderControl();
-  await Promise.all([refreshImages(), refreshApps()]);
-  setInterval(() => refreshControl().catch(() => {}), 5_000);
-  setInterval(() => refreshApps().catch(() => {}), 10_000);
-  setInterval(async () => {
-    if (state.control?.canControl) {
-      const result = await api('/api/control/heartbeat', { method: 'POST' }).catch(() => ({ canControl: false }));
-      if (!result.canControl) await refreshControl();
-    }
-  }, 10_000);
+  pollers.forEach(poller => poller.start());
 }
 
 boot().catch((error) => { console.error(error); location.assign('/login'); });

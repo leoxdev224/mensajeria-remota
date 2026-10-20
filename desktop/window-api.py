@@ -31,10 +31,8 @@ def window_lines():
     return [line for line in result.stdout.splitlines() if "chromium" in line.lower()]
 
 
-def find_window(service):
+def window_snapshot():
     lines = window_lines()
-    if service == "textos":
-        return next(iter(text_window_ids(lines)), None)
     whatsapp2_id = None
     try:
         with open(WHATSAPP2_WINDOW_FILE, encoding="ascii") as tracked_window:
@@ -42,22 +40,25 @@ def find_window(service):
     except OSError:
         pass
 
-    if service == "whatsapp2":
-        if whatsapp2_id and any(line.lower().startswith(f"{whatsapp2_id} ") for line in lines):
-            return whatsapp2_id
-        return None
-
-    needle = SERVICES[service]
+    windows = {name: None for name in SERVICES}
+    windows["textos"] = next(iter(text_window_ids(lines)), None)
     for line in lines:
         window_id = line.split(None, 1)[0].lower()
-        if service == "whatsapp" and window_id == whatsapp2_id:
-            continue
-        if needle in line.lower():
-            return window_id
-    return None
+        if window_id == whatsapp2_id:
+            windows["whatsapp2"] = window_id
+        elif "whatsapp" in line.lower() and windows["whatsapp"] is None:
+            windows["whatsapp"] = window_id
+        if "telegram" in line.lower() and windows["telegram"] is None:
+            windows["telegram"] = window_id
+    return windows
 
 
-def active_service():
+def find_window(service):
+    return window_snapshot().get(service)
+
+
+def active_service(windows=None):
+    windows = window_snapshot() if windows is None else windows
     result = subprocess.run(
         ["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True, text=True,
         env={**os.environ, "DISPLAY": ":1"}, check=False
@@ -66,8 +67,7 @@ def active_service():
     if not match:
         return None
     active_id = int(match.group(0), 16)
-    for service in SERVICES:
-        window_id = find_window(service)
+    for service, window_id in windows.items():
         if window_id and int(window_id, 16) == active_id:
             return service
     return None
@@ -143,8 +143,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
         if self.path == "/status":
-            available = {name: bool(find_window(name)) for name in SERVICES}
-            return self.send_json(200, {"active": active_service(), "available": available})
+            windows = window_snapshot()
+            available = {name: bool(value) for name, value in windows.items()}
+            return self.send_json(200, {"active": active_service(windows), "available": available})
         return self.send_json(404, {"error": "not_found"})
 
     def do_POST(self):

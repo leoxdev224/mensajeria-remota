@@ -65,7 +65,7 @@ Abrí `https://panel.tudominio.com`, ingresá con usuario y contraseña y cambi�
 
 El panel ofrece **WhatsApp** y **WhatsApp Publi**. Al abrir WhatsApp Publi por primera vez, escaneá el QR de la segunda cuenta. Cada una usa su propio perfil y volumen persistente, aunque ambas salen por la misma IP de la VPS. El cambio de nombre conserva el volumen existente y la cuenta vinculada.
 
-## Actualizar una instalación existente (seguridad y roles)
+## Actualizar una instalación existente (seguridad, roles y optimizaciones)
 
 Esta versión necesita reconstruir todo el conjunto y añadir `DB_APP_PASSWORD` al `.env`. No alcanza con reconstruir solo `portal` ni usar `--no-deps`. Los usuarios existentes conservan sus contraseñas; `operator` se convierte a Cajero. Solo quedan Admin y Cajero, ambos con WhatsApp, WhatsApp Publi, Telegram y Textos. No vuelve el 2FA.
 
@@ -97,6 +97,8 @@ Conservá los bloques HTTPS y certificados generados por Certbot, los encabezado
 6. Verificá el sandbox de ambos Chromium con las instrucciones de [desktop/README.md](../../desktop/README.md). Si Ubuntu/AppArmor bloquea namespaces, revisá `docker compose ... logs desktop` y los logs de denegación del kernel. No desactives AppArmor/seguridad global ni agregues `--no-sandbox`; mantené la actualización detenida hasta ajustar una política específica del host. La comprobación local en Docker Desktop no prueba compatibilidad con este kernel.
 
 No se ejecutan cambios sobre Nginx, DNS, certificados o las otras aplicaciones desde el repositorio. Las instrucciones de esta sección son manuales.
+
+Esta actualización incorpora también los diez puntos de [PERFORMANCE.md](../../PERFORMANCE.md). Conserva los perfiles y no cambia contraseñas. Reconstruí el conjunto con el comando anterior y recargá el panel: los nuevos recursos tienen URL versionada. Probá abrir Biblioteca (páginas de 50), subir una foto, buscar por etiqueta, cambiar de página y reabrir Textos. La cuota de subida y el control del escritorio siguen verificados en el servidor, sin caché de permisos. No es necesario modificar Nginx por estas optimizaciones; la corrección XFF anterior solo aplica si aún estaba pendiente.
 
 ## Importar fotos organizadas y el PDF de textos
 

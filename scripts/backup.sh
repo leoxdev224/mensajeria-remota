@@ -54,6 +54,12 @@ cp .env "$stage/config.env"
 files+=(config.env)
 printf 'shared-messenger-bundle-v1\n' > "$stage/format"
 files+=(format)
+# The coherent snapshot is now entirely in private staging. Resume service
+# before packaging, validating, uploading, pruning or checking remote storage.
+if [ "${#paused[@]}" -gt 0 ]; then
+  "${compose[@]}" start "${paused[@]}"
+  paused=()
+fi
 tar -C "$stage" -czf "$stage/bundle.tar.gz" "${files[@]}"
 gzip -t "$stage/bundle.tar.gz"
 # Validate the exact complete bundle that will be encrypted. Remove only the
