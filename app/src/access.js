@@ -1,5 +1,5 @@
 export const ROLES = ['admin', 'cashier'];
-export const WORKSPACES = ['main'];
+const WORKSPACES = ['main'];
 export const SERVICES = Object.freeze({
   whatsapp: { title: 'WhatsApp', workspace: 'main' },
   telegram: { title: 'Telegram', workspace: 'main' },

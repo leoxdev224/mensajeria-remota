@@ -6,11 +6,7 @@ import { config } from './config.js';
 
 const COOKIE_NAME = 'shared_messenger_session';
 
-export function cookieName() {
-  return COOKIE_NAME;
-}
-
-export function parseCookies(header = '') {
+function parseCookies(header = '') {
   return Object.fromEntries(
     header.split(';').map((part) => {
       const index = part.indexOf('=');
@@ -30,7 +26,7 @@ export function hashIp(request) {
 }
 
 export function createSessionToken(user, sessionId) {
-  return jwt.sign({ sub: user.id, sid: sessionId, role: user.role }, config.jwtSecret, {
+  return jwt.sign({ sub: user.id, sid: sessionId }, config.jwtSecret, {
     algorithm: 'HS256',
     expiresIn: `${config.sessionTtlHours}h`
   });
@@ -82,13 +78,13 @@ export async function authenticateRequest(request) {
   }
 }
 
-export function requireAuth(handler) {
+export function requireAuth() {
   return async (request, response, next) => {
     try {
       const user = await authenticateRequest(request);
       if (!user) return response.status(401).json({ error: 'Sesión no válida o vencida.' });
       request.user = user;
-      return handler ? handler(request, response, next) : next();
+      return next();
     } catch (error) {
       return next(error);
     }

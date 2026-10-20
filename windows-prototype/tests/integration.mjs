@@ -90,8 +90,12 @@ test.after(async () => {
       new Promise((resolve) => setTimeout(resolve, 5_000))
     ]);
   }
-  assert.ok(temporaryRoot.startsWith(os.tmpdir()), 'Temporary test data must remain under the OS temp directory.');
-  await fs.rm(temporaryRoot, { recursive: true, force: true });
+  const relative = path.relative(os.tmpdir(), temporaryRoot);
+  assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+    && path.basename(temporaryRoot).startsWith('shared-messenger-windows-'),
+  'Cleanup must stay inside this test\'s generated temporary directory.');
+  // Windows can briefly retain Chrome's lockfile after the server exits.
+  await fs.rm(temporaryRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('streams JPEG frames and changes the active service', async () => {

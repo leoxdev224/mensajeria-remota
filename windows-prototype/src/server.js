@@ -285,7 +285,7 @@ async function restartBrowser() {
   }
 }
 
-async function handleClientMessage(client, raw) {
+async function handleClientMessage(raw) {
   let message;
   try { message = JSON.parse(String(raw)); } catch { return; }
   if (message.type === 'activate' && services[message.service]) {
@@ -314,7 +314,7 @@ wsServer.on('connection', async (client) => {
   clients.add(client);
   sendJson(client, { type: 'state', state: await publicState() });
   if (clients.size === 1) await startStreaming(activeService).catch((error) => sendJson(client, { type: 'notice', message: error.message, level: 'error' }));
-  client.on('message', (raw, binary) => { if (!binary) handleClientMessage(client, raw).catch((error) => sendJson(client, { type: 'notice', message: error.message, level: 'error' })); });
+  client.on('message', (raw, binary) => { if (!binary) handleClientMessage(raw).catch((error) => sendJson(client, { type: 'notice', message: error.message, level: 'error' })); });
   client.on('close', () => { clients.delete(client); if (!clients.size) stopStreaming().catch(() => {}); });
 });
 

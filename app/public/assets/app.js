@@ -78,17 +78,7 @@ async function refreshApps() {
 }
 
 async function activateApp(service) {
-  const target = state.user.services[service];
-  if (!target) return;
-  if (target.workspace !== state.workspace) {
-    if (state.control?.canControl) await api('/api/control/release', { method: 'POST' });
-    state.workspace = target.workspace;
-    state.activeApp = service;
-    $('#remote-frame').src = `/remote?workspace=${state.workspace}`;
-    await Promise.all([refreshControl(), refreshImages(), refreshApps()]);
-    if (!state.control?.canControl) showServiceMessage('Este espacio está listo. Elegí Empezar a usar para controlarlo.');
-    return;
-  }
+  if (!state.user.services[service]) return;
   if (service === state.activeApp) return;
   try {
     const result = await api(`/api/apps/${service}/activate`, { method: 'POST' });

@@ -11,7 +11,7 @@ export const mediaDirectoryFor = () => '/data/media';
 const staging = '/tmp/portal-uploads';
 const usageCache = new SnapshotCache(3000);
 export const cachedLibraryUsage = directory => usageCache.get(directory, () => libraryUsage(directory));
-export const invalidateLibraryUsage = () => usageCache.invalidate(mediaDirectoryFor());
+const invalidateLibraryUsage = () => usageCache.invalidate(mediaDirectoryFor());
 const thumbnails = new Map();
 const thumbnailPending = new Map();
 let thumbnailBytes = 0;
@@ -91,7 +91,7 @@ export const upload = multer({
 // Count the physical library, including imported campaigns and PDFs. Symlinks
 // are never followed. Mutations call this fresh under the database lock;
 // only the displayed usage may use the short-lived snapshot above.
-export async function libraryUsage(directory) {
+async function libraryUsage(directory) {
   let bytes = 0; let count = 0;
   async function visit(root) {
     for (const entry of await fs.readdir(root, { withFileTypes: true })) {
@@ -110,7 +110,7 @@ export async function libraryUsage(directory) {
 
 export async function saveImage(request, workspace, tags) {
   const file = request.file;
-  const directory = mediaDirectoryFor(workspace);
+  const directory = mediaDirectoryFor();
   const temporary = path.join(staging, `${crypto.randomUUID()}.webp`);
   let destination;
   let committed = false;
@@ -164,7 +164,7 @@ export async function saveImage(request, workspace, tags) {
 // Imported directories and PDFs are never moved.
 export async function recoverMedia() {
   const client = await pool.connect();
-  const directory = mediaDirectoryFor('main');
+  const directory = mediaDirectoryFor();
   const managedName = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(webp|png|jpg|gif)$/;
   try {
     await client.query('BEGIN');
@@ -198,7 +198,7 @@ export async function recoverMedia() {
 
 export async function deleteImage(id, workspace) {
   const client = await pool.connect();
-  const directory = mediaDirectoryFor(workspace);
+  const directory = mediaDirectoryFor();
   let original;
   let trash;
   let committed = false;

@@ -34,6 +34,13 @@ class ReopenTextsTests(unittest.TestCase):
     def test_identifies_pdf_by_class_not_title(self):
         self.assertEqual(api.text_window_ids([WHATSAPP, PDF]), ["0x0040000f"])
 
+    @patch.object(api, "window_snapshot")
+    @patch.object(api.subprocess, "run", return_value=SimpleNamespace(stdout="_NET_ACTIVE_WINDOW: 0x00400002"))
+    def test_active_service_uses_even_an_empty_supplied_snapshot(self, run, snapshot):
+        self.assertIsNone(api.active_service({}))
+        snapshot.assert_not_called()
+        run.assert_called_once()
+
     @patch.object(api.os.path, "isfile", return_value=False)
     @patch.object(api.subprocess, "run")
     def test_missing_pdf_does_not_touch_windows(self, run, _isfile):

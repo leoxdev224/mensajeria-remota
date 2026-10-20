@@ -44,17 +44,8 @@ export async function initializeDatabase(db = pool) {
       user_agent TEXT
     );
   `);
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS control_locks (
-      singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-      controller_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-      expires_at TIMESTAMPTZ,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-  `);
-  await db.query(`
-    INSERT INTO control_locks (singleton) VALUES (TRUE) ON CONFLICT (singleton) DO NOTHING;
-  `);
+  // Existing control_locks tables are left untouched for recovery/rollback.
+  // Current installations create and use only the session-bound workspace lock.
   await db.query(`
     CREATE TABLE IF NOT EXISTS workspace_locks (
       workspace TEXT PRIMARY KEY CHECK (workspace = 'main'),

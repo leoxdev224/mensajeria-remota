@@ -17,12 +17,12 @@ export class RemoteGateway {
         const url = new URL(request.url, 'http://portal');
         if (url.pathname !== '/remote/ws' || !sameOrigin(request)) return socket.destroy();
         const user = await authenticateRequest(request);
-        const workspace = url.searchParams.get('workspace') || defaultWorkspace(user?.role);
+        const workspace = url.searchParams.get('workspace') || defaultWorkspace();
         if (!user || !canAccessWorkspace(user.role, workspace) || this.connections.size >= 24) return socket.destroy();
         const ip = getClientIp(request);
         if ([...this.connections].filter(c => c.user.id === user.id).length >= 3 || [...this.connections].filter(c => c.ip === ip).length >= 8) return socket.destroy();
         this.wss.handleUpgrade(request, socket, head, ws => {
-          const target = desktopFor(workspace);
+          const target = desktopFor();
           const upstream = net.createConnection({ host: target.host, port: target.port });
           const entry = { ws, upstream, user, workspace, ip };
           this.connections.add(entry);

@@ -51,6 +51,8 @@ La última fila es una consecuencia inevitable de compartir un navegador real. N
 
 Solo existen los roles `admin` y `cashier`. Los antiguos `operator` se convierten automáticamente a Cajero, conservando usuarios y contraseñas. No existe el rol Publicista. El nombre de variable `SEED_OPERATOR_*` se mantiene por compatibilidad, pero crea un Cajero. Los dos perfiles de WhatsApp comparten escritorio, portapapeles, biblioteca y un único turno de control; sus cookies y cuentas siguen siendo independientes.
 
+La limpieza de código conserva esa compatibilidad: los JWT nuevos solo contienen identidad y vencimiento; los anteriores siguen siendo válidos, pero el rol siempre se consulta en PostgreSQL. El esquema nuevo ya no crea la tabla antigua `control_locks`; si existe en una instalación anterior, se deja intacta, sin borrar datos. El control actual continúa usando `workspace_locks`, asociado a una sesión concreta. Se conservan también las rutas de compatibilidad de noVNC y el prototipo Windows independiente.
+
 ## Estructura
 
 ```text

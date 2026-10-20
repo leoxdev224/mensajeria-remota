@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { runFormAction, createPoller, renderKeyed } from '../public/assets/ui-utils.js';
+import { allowedServices } from '../src/access.js';
 
 const fullSource = await fs.readFile(new URL('../public/assets/app.js', import.meta.url), 'utf8');
 const source = fullSource.slice(0, fullSource.lastIndexOf('\nboot().catch')).replace(/^import .*;\r?\n/gm, '');
@@ -17,8 +18,8 @@ function setup(fetch) {
     window: { addEventListener() {} },
     location: { origin: 'http://review.local', assign() {} },
     document: { querySelector: element, querySelectorAll: () => [], addEventListener() {} } });
-  vm.runInContext(`${source}\nglobalThis.fixture = { state, renderControl };`, context);
-  context.fixture.state.user = { role: 'cashier', services: { textos: { workspace: 'main' } } };
+  vm.runInContext(`${source}\nglobalThis.fixture = { state, renderControl, activateApp };`, context);
+  context.fixture.state.user = { role: 'cashier', services: allowedServices('cashier') };
   return { ...context.fixture, button: element('#reopen-texts'), element };
 }
 
@@ -64,4 +65,20 @@ test('failed recovery reports error and refreshes ownership', async () => {
   assert.equal(ui.button.disabled, true);
   assert.equal(ui.state.reopeningTexts, false);
   assert.equal(ui.element('#service-message').textContent, 'PDF no disponible');
+});
+
+test('service switching retains the shared viewer and control without reloading the library', async () => {
+  const calls = [];
+  const ui = setup((path, options) => {
+    calls.push({ path, method: options.method });
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ active: 'whatsapp2' }) });
+  });
+  ui.state.control = { canControl: true };
+  const viewer = ui.element('#remote-frame'); viewer.src = '/remote?workspace=main';
+  await ui.activateApp('whatsapp2');
+  assert.deepEqual(calls, [{ path: '/api/apps/whatsapp2/activate?workspace=main', method: 'POST' }]);
+  assert.equal(ui.state.activeApp, 'whatsapp2'); assert.equal(ui.state.workspace, 'main');
+  assert.equal(ui.state.control.canControl, true); assert.equal(viewer.src, '/remote?workspace=main');
+  await ui.activateApp('whatsapp2'); await ui.activateApp('unknown');
+  assert.equal(calls.length, 1);
 });

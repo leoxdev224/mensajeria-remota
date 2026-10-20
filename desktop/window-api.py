@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ["DESKTOP_CONTROL_TOKEN"]
 PORT = int(os.environ.get("DESKTOP_CONTROL_PORT", "6081"))
-SERVICES = {"whatsapp": "whatsapp", "whatsapp2": None, "telegram": "telegram", "textos": "textos"}
+SERVICES = ("whatsapp", "whatsapp2", "telegram", "textos")
 WHATSAPP2_WINDOW_FILE = "/tmp/whatsapp2.window"
 TEXTOS_PDF = "/shared/images/documentos/TEXTOS.pdf"
 TEXTOS_WINDOW_CLASS = "shared_images_documentos_textos.pdf.chromium"
@@ -57,8 +57,7 @@ def find_window(service):
     return window_snapshot().get(service)
 
 
-def active_service(windows=None):
-    windows = window_snapshot() if windows is None else windows
+def active_service(windows):
     result = subprocess.run(
         ["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True, text=True,
         env={**os.environ, "DISPLAY": ":1"}, check=False

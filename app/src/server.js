@@ -37,7 +37,7 @@ server.headersTimeout = 15000;
 server.requestTimeout = 30000;
 server.maxHeadersCount = 60;
 app.disable('x-powered-by');
-app.use((request, response, next) => {
+app.use((_request, response, next) => {
   response.set({
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:",
@@ -54,7 +54,7 @@ app.param('id', (request, response, next, value) => {
   request.params.id = id; next();
 });
 function workspaceFor(request) {
-  const workspace = request.query.workspace || defaultWorkspace(request.user.role);
+  const workspace = request.query.workspace || defaultWorkspace();
   if (typeof workspace !== 'string' || !canAccessWorkspace(request.user.role, workspace)) {
     const error = new Error('No tenés acceso a este espacio.'); error.status = 403; throw error;
   }
@@ -78,7 +78,7 @@ function asyncRoute(handler) {
 }
 
 function safeUser(user) {
-  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, services: allowedServices(user.role), workspace: defaultWorkspace(user.role), canManageMedia: user.role === 'admin' };
+  return { id: user.id, username: user.username, role: user.role, enabled: user.enabled, services: allowedServices(user.role), workspace: defaultWorkspace(), canManageMedia: user.role === 'admin' };
 }
 
 function validateUsername(value) {
@@ -113,8 +113,8 @@ async function controlState(user, workspace) {
     expiresAt: active ? row.expires_at : null, canControl: !!(active && row.controller_session_id === user.sessionId) };
 }
 
-async function desktopControl(workspace, pathname, method = 'GET', timeoutMs = 4_000) {
-  const target = desktopFor(workspace);
+async function desktopControl(pathname, method = 'GET', timeoutMs = 4_000) {
+  const target = desktopFor();
   const response = await fetch(`http://${target.host}:${target.controlPort}${pathname}`, {
     method,
     headers: { Authorization: `Bearer ${target.controlToken}` },
@@ -273,7 +273,7 @@ app.post('/api/control/release', requireAuth(), requireSameOrigin, asyncRoute(as
 }));
 app.get('/api/apps', requireAuth(), asyncRoute(async (request, response) => {
   const workspace = workspaceFor(request);
-  try { response.json({ ...await desktopControl(workspace, '/status'), workspace }); }
+  try { response.json({ ...await desktopControl('/status'), workspace }); }
   catch { response.status(503).json({ error: 'El espacio todavía se está iniciando.' }); }
 }));
 app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncRoute(async (request, response) => {
@@ -282,7 +282,7 @@ app.post('/api/apps/:service/activate', requireAuth(), requireSameOrigin, asyncR
   const control = await controlState(request.user, service.workspace);
   if (!control.canControl) return response.status(409).json({ error: 'Empezá a usar este espacio antes de cambiar de aplicación.' });
   try {
-    const result = await desktopControl(service.workspace, `/activate/${request.params.service}`, 'POST');
+    const result = await desktopControl(`/activate/${request.params.service}`, 'POST');
     await audit(request, 'remote_app_activated', { target: request.params.service });
     response.json(result);
   } catch { response.status(503).json({ error: 'La aplicación todavía se está iniciando.' }); }
@@ -294,7 +294,7 @@ app.post('/api/apps/textos/reopen', requireAuth(), requireSameOrigin, asyncRoute
   const control = await controlState(request.user, service.workspace);
   if (!control.canControl) return response.status(409).json({ error: 'Elegí Empezar a usar antes de reabrir el PDF.' });
   try {
-    const result = await desktopControl(service.workspace, '/reopen/textos', 'POST', 8_000);
+    const result = await desktopControl('/reopen/textos', 'POST', 8_000);
     await audit(request, 'remote_texts_reopened', { target: 'textos' });
     response.json(result);
   } catch (error) {
@@ -317,7 +317,7 @@ app.get('/api/images', requireAuth(), asyncRoute(async (request, response) => {
        ORDER BY m.created_at DESC, m.id DESC LIMIT $3 OFFSET $4`,
       [search, workspace, pageSize + 1, (page - 1) * pageSize]
     ),
-    cachedLibraryUsage(mediaDirectoryFor(workspace))
+    cachedLibraryUsage(mediaDirectoryFor())
   ]);
   response.json({
     images: result.rows.slice(0, pageSize),
@@ -363,11 +363,11 @@ app.get('/api/images/:id/content', requireAuth(), asyncRoute(async (request, res
   const { rows: [image] } = await pool.query('SELECT stored_name FROM media_files WHERE id=$1 AND workspace=$2', [request.params.id, workspace]);
   if (!image || !/^[a-f0-9-]+\.(?:webp|png|jpg|gif)$/.test(image.stored_name)) return response.status(404).json({ error: 'Imagen no encontrada.' });
   if (request.query.thumbnail === '1') {
-    const thumbnail = await imageThumbnail(mediaDirectoryFor(workspace), image.stored_name);
+    const thumbnail = await imageThumbnail(mediaDirectoryFor(), image.stored_name);
     return response.type('image/webp').set('X-Content-Type-Options', 'nosniff').send(thumbnail);
   }
   response.type(path.extname(image.stored_name)).set({ 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
-  response.sendFile(path.join(mediaDirectoryFor(workspace), image.stored_name));
+  response.sendFile(path.join(mediaDirectoryFor(), image.stored_name));
 }));
 app.delete('/api/images/:id', requireAuth(), requireRole('admin'), requireSameOrigin, asyncRoute(async (request, response) => {
   const image = await deleteImage(request.params.id, workspaceFor(request));
